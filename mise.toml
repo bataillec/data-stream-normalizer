@@ -1,0 +1,27 @@
+[settings]
+lockfile = true
+
+[tools]
+java = "temurin-25"
+sbt = "2.1.1"
+
+[tasks.test]
+description = "Unit tests (integration tests excluded)"
+run = "sbt --batch test"
+
+[tasks.verify]
+description = "Format check, unit tests and the 85% coverage gate"
+run = 'sbt --batch "scalafmtCheckAll; clean; coverage; test; coverageReport"'
+
+[tasks.fmt]
+description = "Format all sources"
+run = "sbt --batch scalafmtAll"
+
+[tasks.stage]
+description = "Build the distribution and copy it to ./dist, the folder the Dockerfile packages (sbt 2 writes under target/out/<scala>/<project>)"
+run = '''
+dir=$(sbt --batch -Dsbt.color=false "set ThisBuild / coverageEnabled := false; app/clean; app/stage; print app/Universal/stagingDirectory" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep '^/' | tail -1)
+test -d "$dir"
+rm -rf dist
+cp -r "$dir" dist
+'''
