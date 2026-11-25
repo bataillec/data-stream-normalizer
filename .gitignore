@@ -10,3 +10,4 @@ project/project/
 *.log
 hs_err_pid*
 .env
+dist/

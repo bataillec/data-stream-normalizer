@@ -20,7 +20,7 @@ Layout: `domain` (pure logic), `app` (the service, packaged by sbt-native-packag
 ## Image
 
 ```
-sbt app/stage && docker build -t data-stream-normalizer .
+mise run stage && docker build -t data-stream-normalizer .
 ```
 
 CI (`.github/workflows/ci.yml`) runs the same steps and publishes `ghcr.io/bataillec/data-stream-normalizer` from `main` and `v*` tags.
