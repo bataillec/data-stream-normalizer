@@ -9,6 +9,10 @@ sbt = "2.1.1"
 description = "Unit tests (integration tests excluded)"
 run = "sbt --batch test"
 
+[tasks.it]
+description = "Integration tests (Kafka in Testcontainers, needs Docker)"
+run = "sbt --batch -Dit=true app/test"
+
 [tasks.verify]
 description = "Format check, unit tests and the 85% coverage gate"
 run = 'sbt --batch "scalafmtCheckAll; clean; coverage; test; coverageReport"'

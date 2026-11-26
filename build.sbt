@@ -3,6 +3,9 @@ ThisBuild / organization := "me.bataillec.portfolio"
 ThisBuild / version      := "0.1.0-SNAPSHOT"
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-Wunused:imports", "-Werror")
 
+val zioVersion       = "2.1.27"
+val zioConfigVersion = "4.1.2"
+
 val scalatest = "org.scalatest" %% "scalatest" % "3.2.20" % Test
 
 lazy val commonSettings = Seq(
@@ -12,7 +15,13 @@ lazy val commonSettings = Seq(
 
 lazy val domain = project
   .in(file("domain"))
-  .settings(commonSettings, name := "normalizer-domain")
+  .settings(
+    commonSettings,
+    name := "normalizer-domain",
+    // FastParse 3.1.1's macros expand to the deprecated Predef.ArrowAssoc; nothing we can fix on our side
+    scalacOptions += "-Wconf:msg=ArrowAssoc:s",
+    libraryDependencies += "com.lihaoyi" %% "fastparse" % "3.1.1"
+  )
 
 lazy val app = project
   .in(file("app"))
@@ -21,6 +30,22 @@ lazy val app = project
   .settings(
     commonSettings,
     name := "data-stream-normalizer",
+    libraryDependencies ++= Seq(
+      "dev.zio"       %% "zio"                 % zioVersion,
+      "dev.zio"       %% "zio-streams"         % zioVersion,
+      "dev.zio"       %% "zio-kafka"           % "4.2.0",
+      "dev.zio"       %% "zio-config"          % zioConfigVersion,
+      "dev.zio"       %% "zio-config-typesafe" % zioConfigVersion,
+      "dev.zio"       %% "zio-config-magnolia" % zioConfigVersion,
+      "org.slf4j"      % "slf4j-simple"        % "2.0.17",
+      "org.testcontainers" % "testcontainers-kafka"      % "2.0.5"  % Test,
+      "com.networknt"      % "json-schema-validator"     % "3.0.9"  % Test
+    ),
+    // The coverage gate runs on unit tests only. The Kafka wiring is exercised by the integration test
+    // (`mise run it`, needs Docker), so it is left out of the statement count rather than counted as 0%.
+    coverageExcludedFiles := ".*/app/src/main/.*",
+    // Integration tests carry the IntegrationTest tag and run only with -Dit=true
+    Test / testOptions += Tests.Argument(TestFrameworks.ScalaTest, if sys.props.contains("it") then "-n" else "-l", "me.bataillec.portfolio.IntegrationTest"),
     Compile / mainClass := Some("me.bataillec.portfolio.normalizer.Main")
   )
 
