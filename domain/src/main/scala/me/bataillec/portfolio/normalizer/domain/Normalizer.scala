@@ -1,0 +1,103 @@
+package me.bataillec.portfolio.normalizer.domain
+
+import java.time.{Instant, LocalDateTime, OffsetDateTime, ZoneOffset}
+import java.util.UUID
+import scala.util.Try
+
+/** Settings the pure logic needs. */
+final case class NormalizerConfig(allowedFeatureKeys: Set[String], maxPayloadChars: Int = 65536)
+
+/** Turns one messy raw record into a canonical usage event, or a typed error. Nothing here throws. */
+object Normalizer:
+  private val CustomerAliases  = List("customerid", "customer", "customeruuid", "account", "accountid", "custid")
+  private val FeatureAliases   = List("featurekey", "feature", "metric", "meter", "featurename")
+  private val AmountAliases    = List("amount", "quantity", "qty", "value", "units", "count")
+  private val TimestampAliases = List("occurredat", "timestamp", "ts", "time", "eventtime", "date", "createdat")
+  private val RecordIdAliases  = List("sourcerecordid", "recordid", "id", "eventid", "uid", "messageid")
+
+  private val StrictUuid = "(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}".r
+
+  /** Decide where a raw record goes. */
+  def process(raw: RawRecord, config: NormalizerConfig, now: Instant): Outcome =
+    normalize(raw.payload, config) match
+      case Right(event) => Outcome.Valid(event.customerId.toString, event, raw.traceparent)
+      case Left(error)  => Outcome.Dead(raw.sourceId, DeadLetter(raw, error, now))
+
+  def normalize(payload: String, config: NormalizerConfig): Either[NormalizerError, UsageEvent] =
+    for
+      _        <- Either.cond(payload.length <= config.maxPayloadChars, (), NormalizerError.PayloadTooLarge(payload.length, config.maxPayloadChars))
+      json     <- Json.parse(payload).left.map(NormalizerError.NotJson(_))
+      fields   <- json match
+                    case Json.JObj(fs) => Right(index(fs))
+                    case _             => Left(NormalizerError.NotAnObject)
+      customer <- customerId(fields)
+      feature  <- featureKey(fields, config)
+      amount   <- amount(fields)
+      at       <- occurredAt(fields)
+    yield
+      val recordId = recordIdOf(fields).getOrElse(EventId.contentHash(customer, feature, amount, at))
+      UsageEvent(EventId.forRecord(UsageEvent.Source, recordId), at, customer, feature, amount, recordId)
+
+  /** Field names are compared ignoring case, `_`, `-` and spaces; the first occurrence of a name wins. */
+  private def index(fields: List[(String, Json)]): Map[String, Json] =
+    fields.reverseIterator.map((k, v) => k.toLowerCase.filter(_.isLetterOrDigit) -> v).toMap
+
+  private def find(fields: Map[String, Json], aliases: List[String]): Option[Json] =
+    aliases.iterator.flatMap(fields.get).nextOption().filter(_ != Json.JNull)
+
+  private def required(fields: Map[String, Json], aliases: List[String], name: String): Either[NormalizerError, Json] =
+    find(fields, aliases).toRight(NormalizerError.MissingField(name))
+
+  private def text(json: Json): String = json match
+    case Json.JStr(s)  => s.trim
+    case Json.JNum(n)  => n.bigDecimal.toPlainString
+    case Json.JBool(b) => b.toString
+    case other         => other.render
+
+  private def customerId(fields: Map[String, Json]): Either[NormalizerError, UUID] =
+    required(fields, CustomerAliases, "customer_id").flatMap: json =>
+      val raw = text(json)
+      if StrictUuid.matches(raw) then Right(UUID.fromString(raw)) else Left(NormalizerError.InvalidCustomerId(raw))
+
+  private def featureKey(fields: Map[String, Json], config: NormalizerConfig): Either[NormalizerError, String] =
+    required(fields, FeatureAliases, "feature_key").flatMap: json =>
+      val raw  = text(json)
+      val norm = raw.toUpperCase.replaceAll("[\\s-]+", "_")
+      Either.cond(config.allowedFeatureKeys.contains(norm), norm, NormalizerError.UnknownFeature(raw))
+
+  private def amount(fields: Map[String, Json]): Either[NormalizerError, Long] =
+    required(fields, AmountAliases, "amount").flatMap: json =>
+      val raw     = text(json)
+      val decimal = json match
+        case Json.JNum(n) => Some(n)
+        case _            => Try(BigDecimal(raw.replaceAll("[,\\s_]", ""))).toOption
+      decimal
+        .filter(d => d.isWhole && d >= 1 && d <= Long.MaxValue)
+        .map(_.toLong)
+        .toRight(NormalizerError.InvalidAmount(raw))
+
+  private def occurredAt(fields: Map[String, Json]): Either[NormalizerError, Instant] =
+    required(fields, TimestampAliases, "occurred_at").flatMap: json =>
+      val raw = text(json)
+      parseInstant(json, raw).toRight(NormalizerError.InvalidTimestamp(raw))
+
+  private def parseInstant(json: Json, raw: String): Option[Instant] =
+    val numeric = json match
+      case Json.JNum(n) => Some(n)
+      case _            => Try(BigDecimal(raw)).toOption
+    numeric match
+      case Some(n) => epoch(n)
+      case None    =>
+        Try(Instant.parse(raw)).toOption
+          .orElse(Try(OffsetDateTime.parse(raw).toInstant).toOption)
+          .orElse(Try(LocalDateTime.parse(raw.replace(' ', 'T')).toInstant(ZoneOffset.UTC)).toOption)
+
+  /** Epoch seconds below 1e11 (year 5138), epoch milliseconds below 1e14; anything else is not a timestamp. */
+  private def epoch(n: BigDecimal): Option[Instant] =
+    if n < 0 || !n.isWhole then None
+    else if n < BigDecimal(100000000000L) then Some(Instant.ofEpochSecond(n.toLong))
+    else if n < BigDecimal(100000000000000L) then Some(Instant.ofEpochMilli(n.toLong))
+    else None
+
+  private def recordIdOf(fields: Map[String, Json]): Option[String] =
+    find(fields, RecordIdAliases).map(text).filter(_.nonEmpty)

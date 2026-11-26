@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://portfolio.dev/events/envelope.v1.schema.json",
+  "title": "EventEnvelope",
+  "type": "object",
+  "required": ["event_id", "event_type", "occurred_at", "producer", "schema_version"],
+  "properties": {
+    "event_id": { "type": "string", "format": "uuid" },
+    "event_type": { "type": "string" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string" },
+    "schema_version": { "type": "integer", "minimum": 1 }
+  }
+}

@@ -34,9 +34,24 @@ jobs:
       - name: Format check, unit tests and 85% coverage gate
         run: mise run verify
 
+  integration:
+    name: Integration tests (Kafka in Testcontainers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v3
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.ivy2/cache
+            ~/.cache/coursier
+            ~/.sbt
+          key: sbt-${{ hashFiles('build.sbt', 'project/*.sbt', 'project/build.properties') }}
+      - run: mise run it
+
   package:
     name: Docker image
-    needs: unit
+    needs: [unit, integration]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -49,7 +64,7 @@ jobs:
           load: true
           tags: ${{ env.IMAGE }}:ci
       - name: Smoke test
-        run: docker run --rm ${{ env.IMAGE }}:ci
+        run: docker run --rm ${{ env.IMAGE }}:ci --check
       - name: Export the image
         run: docker save ${{ env.IMAGE }}:ci | gzip > image.tar.gz
       - uses: actions/upload-artifact@v7

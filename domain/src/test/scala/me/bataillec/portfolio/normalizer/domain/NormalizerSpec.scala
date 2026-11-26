@@ -1,0 +1,91 @@
+package me.bataillec.portfolio.normalizer.domain
+
+import java.time.Instant
+import java.util.UUID
+import org.scalatest.funsuite.AnyFunSuite
+
+class NormalizerSpec extends AnyFunSuite:
+  private val config = NormalizerConfig(Set("API_CALLS_MONTHLY", "STORAGE_GB"))
+  private val cust   = "0b1f6c1e-3c1d-4f8e-9d7a-5a2c8e4b7f10"
+  private val at     = Instant.parse("2026-11-25T10:00:00Z")
+  private val now    = Instant.parse("2026-11-26T00:00:00Z")
+
+  private def ok(payload: String)  = Normalizer.normalize(payload, config)
+  private def err(payload: String) = Normalizer.normalize(payload, config).left.toOption.map(_.code)
+
+  // The three raw variants the README documents.
+  private val variantA =
+    s"""{"customer_id":"$cust","feature_key":"API_CALLS_MONTHLY","amount":1200,"occurred_at":"2026-11-25T10:00:00Z","source_record_id":"a-1"}"""
+  private val variantB =
+    s"""{"customerId":"${cust.toUpperCase}","feature":"api-calls-monthly","quantity":"1,200","timestamp":${at.getEpochSecond},"id":"a-1"}"""
+  private val variantC = s"""{"Account":"$cust","Metric":"api calls monthly","Value":" 1 200.0 ","time":${at.toEpochMilli}}"""
+
+  test("three messy variants normalize to the same event content"):
+    val a = ok(variantA).toOption.get
+    val b = ok(variantB).toOption.get
+    val c = ok(variantC).toOption.get
+    assert(a == b)
+    assert(a.customerId == UUID.fromString(cust))
+    assert(a.featureKey == "API_CALLS_MONTHLY" && a.amount == 1200 && a.occurredAt == at && a.sourceRecordId == "a-1")
+    assert(c.copy(eventId = a.eventId, sourceRecordId = a.sourceRecordId) == a)
+
+  test("a record without an id gets a content hash as source_record_id, and the same id on a replay"):
+    val c1 = ok(variantC).toOption.get
+    assert(c1.sourceRecordId == EventId.contentHash(c1.customerId, c1.featureKey, c1.amount, c1.occurredAt))
+    assert(ok(variantC).toOption.get.eventId == c1.eventId)
+
+  test("canonical JSON has the envelope and payload fields, and no nulls"):
+    val json = ok(variantA).toOption.get.toJson.render
+    assert(json.startsWith("""{"event_id":""""))
+    assert(json.contains(""""event_type":"USAGE_RECORDED""""))
+    assert(json.contains(""""producer":"data-stream-normalizer","schema_version":1"""))
+    assert(json.contains(""""amount":1200,"source":"KAFKA","source_record_id":"a-1"}"""))
+    assert(!json.contains("null"))
+
+  test("timestamp forms: offset, local date-time, seconds and milliseconds"):
+    def at(ts: String) = ok(s"""{"customer_id":"$cust","feature_key":"STORAGE_GB","amount":1,"ts":$ts}""").map(_.occurredAt)
+    assert(at("\"2026-11-25T11:00:00+01:00\"") == Right(this.at))
+    assert(at("\"2026-11-25 10:00:00\"") == Right(this.at))
+    assert(at(s"\"${this.at.getEpochSecond}\"") == Right(this.at))
+    assert(at("-5").isLeft && at("1.5").isLeft && at("999999999999999").isLeft && at("\"yesterday\"").isLeft)
+
+  test("every failure has a stable code"):
+    def p(fields: String) = s"{$fields}"
+    val good              = s""""customer_id":"$cust","feature_key":"STORAGE_GB","amount":2,"ts":"2026-11-25T10:00:00Z""""
+    assert(err("nope") == Some("NOT_JSON"))
+    assert(err("[1]") == Some("NOT_AN_OBJECT"))
+    assert(err("\"s\"") == Some("NOT_AN_OBJECT"))
+    assert(err(p(good.replace(s""""customer_id":"$cust",""", ""))) == Some("MISSING_FIELD"))
+    assert(err(p(good.replace(cust, "1-1-1-1-1"))) == Some("INVALID_CUSTOMER_ID"))
+    assert(err(p(good.replace("STORAGE_GB", "CPU_HOURS"))) == Some("UNKNOWN_FEATURE"))
+    assert(err(p(good.replace(""""amount":2""", """"amount":0"""))) == Some("INVALID_AMOUNT"))
+    assert(err(p(good.replace(""""amount":2""", """"amount":"1.5""""))) == Some("INVALID_AMOUNT"))
+    assert(err(p(good.replace(""""amount":2""", """"amount":"abc""""))) == Some("INVALID_AMOUNT"))
+    assert(err(p(good.replace(""""amount":2""", """"amount":1e30"""))) == Some("INVALID_AMOUNT"))
+    assert(err(p(good.replace("2026-11-25T10:00:00Z", "someday"))) == Some("INVALID_TIMESTAMP"))
+    assert(err(p(good.replace(""""amount":2""", """"amount":null"""))) == Some("MISSING_FIELD"))
+    assert(Normalizer.normalize("x" * 11, NormalizerConfig(Set.empty, 10)).left.toOption.map(_.code) == Some("PAYLOAD_TOO_LARGE"))
+
+  test("routing: valid records are keyed by customer, invalid ones by source id, with the original payload"):
+    val good  = RawRecord("usage.raw.v1", 3, 41L, Some("src-7"), variantA, Some("00-abc-def-01"))
+    Normalizer.process(good, config, now) match
+      case Outcome.Valid(key, event, trace) => assert(key == cust && event.amount == 1200 && trace.contains("00-abc-def-01"))
+      case other                            => fail(other.toString)
+    val bad   = RawRecord("usage.raw.v1", 3, 42L, None, "{oops", None)
+    Normalizer.process(bad, config, now) match
+      case Outcome.Dead(key, letter) =>
+        assert(key == "usage.raw.v1-3")
+        val json = letter.toJson.render
+        assert(
+          json.contains(""""error_code":"NOT_JSON"""") && json.contains(""""source_offset":42""") && json.contains(""""payload":"{oops"""") && !json.contains(
+            "source_key"
+          )
+        )
+        assert(Json.parse(json).isRight)
+      case other                     => fail(other.toString)
+    val keyed = Normalizer.process(bad.copy(key = Some("k"), traceparent = Some("t")), config, now)
+    assert(keyed.isInstanceOf[Outcome.Dead] && keyed.asInstanceOf[Outcome.Dead].letter.toJson.render.contains(""""source_key":"k","traceparent":"t""""))
+
+  test("a long bad value is clipped in the reason"):
+    val reason = Normalizer.normalize(s"""{"customer_id":"${"x" * 500}","feature_key":"STORAGE_GB","amount":1,"ts":0}""", config).left.toOption.get.reason
+    assert(reason.length < 200)
