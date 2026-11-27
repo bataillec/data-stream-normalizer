@@ -8,12 +8,16 @@ object Main extends ZIOAppDefault:
   override val bootstrap: ZLayer[ZIOAppArgs, Any, Any] =
     Runtime.removeDefaultLoggers >>> Runtime.addLogger(ZLogger.default.map(println).filterLogLevel(_ >= LogLevel.Info))
 
-  def layers(config: AppConfig): ZLayer[Any, Throwable, Consumer & Producer] =
+  def layers(config: AppConfig): ZLayer[Any, Throwable, Consumer & Producer & SeenStore] =
     val consumer = ConsumerSettings(config.bootstrapServers.split(',').toList)
       .withGroupId(config.groupId)
       .withOffsetRetrieval(Consumer.OffsetRetrieval.Auto(Consumer.AutoOffsetStrategy.Earliest))
     val producer = ProducerSettings(config.bootstrapServers.split(',').toList)
-    ZLayer.make[Consumer & Producer](ZLayer.succeed(consumer) >>> Consumer.live, ZLayer.succeed(producer) >>> Producer.live)
+    ZLayer.make[Consumer & Producer & SeenStore](
+      ZLayer.succeed(consumer) >>> Consumer.live,
+      ZLayer.succeed(producer) >>> Producer.live,
+      ZLayer.succeed(config.postgres) >>> SeenStore.postgres
+    )
 
   val run: ZIO[ZIOAppArgs, Any, Unit] =
     for

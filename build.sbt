@@ -37,8 +37,13 @@ lazy val app = project
       "dev.zio"       %% "zio-config"          % zioConfigVersion,
       "dev.zio"       %% "zio-config-typesafe" % zioConfigVersion,
       "dev.zio"       %% "zio-config-magnolia" % zioConfigVersion,
+      "dev.zio"       %% "zio-jdbc"            % "0.1.2",
+      "org.postgresql"     % "postgresql"                % "42.7.15",
+      "org.flywaydb"       % "flyway-core"               % "13.13.0",
+      "org.flywaydb"       % "flyway-database-postgresql" % "13.13.0",
       "org.slf4j"      % "slf4j-simple"        % "2.0.17",
       "org.testcontainers" % "testcontainers-kafka"      % "2.0.5"  % Test,
+      "org.testcontainers" % "testcontainers-postgresql" % "2.0.5"  % Test,
       "com.networknt"      % "json-schema-validator"     % "3.0.9"  % Test
     ),
     // The coverage gate runs on unit tests only. The Kafka wiring is exercised by the integration test

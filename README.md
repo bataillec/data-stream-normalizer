@@ -2,7 +2,7 @@
 
 Real-time ingestion pipeline (ZIO Streams, Kafka, FastParse): parse, dedupe, DLQ, canonical events.
 
-Status: M1, Kafka raw (JSON) to `usage.recorded.v1`, with a dead-letter topic. Dedup is M2; see `BRIEF.md` for the plan.
+Status: M2, Kafka raw (JSON) to `usage.recorded.v1`, with a dead-letter topic and deduplication. See `BRIEF.md` for the plan.
 
 ## Build
 
@@ -12,7 +12,7 @@ Tools (Java 25 Temurin, sbt) are pinned in `mise.toml` and `mise.lock`:
 mise install
 mise run verify   # format check, unit tests, 85% statement coverage gate
 mise run test     # unit tests only
-mise run it       # integration test: Kafka in Testcontainers (needs Docker)
+mise run it       # integration tests: Kafka and Postgres in Testcontainers (needs Docker)
 mise run fmt      # format all sources
 ```
 
@@ -26,12 +26,31 @@ mise run stage && docker build -t data-stream-normalizer .
 
 CI (`.github/workflows/ci.yml`) runs the same steps and publishes `ghcr.io/bataillec/data-stream-normalizer` from `main` and `v*` tags.
 
-## Pipeline (M1)
+## Pipeline (M2)
 
-`usage.raw.v1` -> parse (FastParse) -> validate -> `usage.recorded.v1` (key `customer_id`) or `normalizer.dlq.v1` (key = source id) -> commit offsets.
+`usage.raw.v1` -> parse (FastParse) -> validate -> dedup -> `usage.recorded.v1` (key `customer_id`) or `normalizer.dlq.v1` (key = source id) -> commit offsets.
 Offsets are committed in batches only after the broker acknowledged the writes, so delivery is at-least-once: after a crash, records
-between the last commit and the crash are produced again with the **same `event_id`** (UUIDv5 of source and `source_record_id`), and consumers deduplicate.
+between the last commit and the crash are produced again with the **same `event_id`** (UUIDv5 of source and `source_record_id`), and consumers deduplicate. The dedup stage below removes most of those repeats.
 Settings are in `app/src/main/resources/application.conf`, each overridable by an environment variable (`KAFKA_BOOTSTRAP_SERVERS`, `INPUT_TOPIC`, ...).
+
+### Deduplication
+
+Two tiers, applied per batch to the valid events just before they are written:
+
+1. An in-memory Bloom filter per source partition (two time buckets, rotated every `dedup.bucket-length`, 10 minutes by default). "Never seen" skips Postgres.
+2. A Postgres table `seen_events(event_id, first_seen_at)` that is only queried for ids the filter may know ("maybe").
+
+Ids are recorded **after** Kafka acknowledged the write and before offsets are committed, so a crash replays records instead of losing them.
+Rows older than `dedup.retention` (3 days, the raw topic retention) are deleted every `dedup.purge-interval`. The schema is created by Flyway at startup
+(`app/src/main/resources/db/migration`). Counters: `normalizer_records_total{outcome="duplicate"}` and `normalizer_seen_store_failures_total`.
+
+Behaviours worth knowing:
+
+- **After a restart the filter is empty**, so for its first `bucket-length` it answers "maybe" to everything and every id is checked in Postgres. A replay after a restart is therefore dropped too.
+- **The window is per partition.** Duplicates of a record are detected when they land in the same raw partition, which holds when the Kafka key is the source id. The same record sent under two different keys can land in two partitions, and is only caught while one of the filters is still cold.
+- **Postgres down: the pipeline keeps going** on the in-memory tier. The effect is that some duplicates can reach `usage.recorded.v1`; they carry the same `event_id`, so consumers still deduplicate. The failure is logged and counted.
+- A crash after the write is acknowledged and before the id is recorded produces the record again with the same `event_id` (at-least-once, as before).
+- The Bloom filter has false positives (1% by default), which only cost a Postgres lookup: a "maybe" is always confirmed against the table.
 
 ### Raw record variants
 
@@ -56,5 +75,6 @@ and `source_key` / `traceparent` when present. Codes: `NOT_JSON`, `NOT_AN_OBJECT
 
 ### Testing
 
-`mise run verify` runs unit tests and the 85% gate. The Kafka wiring (`app`) is excluded from that count and covered by
-`mise run it`, which validates every canonical event against the JSON Schemas copied in `app/src/test/resources/contracts/events/`.
+`mise run verify` runs unit tests and the 85% gate. The Kafka and Postgres wiring (`app`) is excluded from that count and covered by
+`mise run it`, which validates every canonical event against the JSON Schemas copied in `app/src/test/resources/contracts/events/`, proves that a
+repeated record produces one output, and that re-reading the whole raw topic with an empty filter (a restart) produces no new output.

@@ -10,3 +10,5 @@ class AppConfigSpec extends AnyFunSuite:
     assert(config.allowedFeatureKeys == List("API_CALLS_MONTHLY", "STORAGE_GB"))
     assert(config.batchWindow == 100.millis && config.parallelism == 4)
     assert(config.normalizer.allowedFeatureKeys == Set("API_CALLS_MONTHLY", "STORAGE_GB"))
+    assert(config.postgres.database == "normalizer" && config.postgres.maxConnections == 4)
+    assert(config.dedup.bucketLength == 10.minutes && config.dedup.retention == 3.days && config.dedup.falsePositiveRate == 0.01)

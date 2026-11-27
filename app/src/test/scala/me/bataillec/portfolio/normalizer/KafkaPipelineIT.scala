@@ -11,18 +11,45 @@ import org.apache.kafka.common.serialization.{StringDeserializer, StringSerializ
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.funsuite.AnyFunSuite
 import org.testcontainers.kafka.KafkaContainer
+import org.testcontainers.postgresql.PostgreSQLContainer
 import zio.*
 
 import java.time.Duration as JDuration
 import java.util.{Properties, UUID}
 import scala.jdk.CollectionConverters.*
 
-/** Valid raw records reach the canonical topic and satisfy the JSON Schema; invalid ones reach the DLQ with their original payload. */
+/** Valid raw records reach the canonical topic and satisfy the JSON Schema; invalid ones reach the DLQ with their original payload; duplicates are dropped. */
 class KafkaPipelineIT extends AnyFunSuite with BeforeAndAfterAll:
-  private val kafka = KafkaContainer("apache/kafka:4.0.0")
+  private val kafka    = KafkaContainer("apache/kafka:4.0.0")
+  private val postgres = PostgreSQLContainer("postgres:18")
 
-  override def beforeAll(): Unit = kafka.start()
-  override def afterAll(): Unit  = kafka.stop()
+  override def beforeAll(): Unit =
+    kafka.start()
+    postgres.start()
+  override def afterAll(): Unit  =
+    kafka.stop()
+    postgres.stop()
+
+  private def appConfig(group: String, in: String, out: String, dlq: String) =
+    AppConfig(
+      kafka.getBootstrapServers,
+      group,
+      in,
+      out,
+      dlq,
+      4,
+      50,
+      50.millis,
+      List("API_CALLS_MONTHLY", "STORAGE_GB"),
+      65536,
+      PostgresConfig(postgres.getHost, postgres.getMappedPort(5432), postgres.getDatabaseName, postgres.getUsername, postgres.getPassword, 2),
+      DedupConfig(10.minutes, 10000, 0.01, 3.days, 1.hour)
+    )
+
+  private def start(config: AppConfig) =
+    Unsafe.unsafe(implicit u => Runtime.default.unsafe.runToFuture(NormalizerStream.run(config).provide(Main.layers(config))))
+
+  private def stop(fiber: CancelableFuture[Unit]): Unit = scala.concurrent.Await.result(fiber.cancel(), scala.concurrent.duration.Duration(30, "s"))
 
   private val cust1 = "0b1f6c1e-3c1d-4f8e-9d7a-5a2c8e4b7f10"
   private val cust2 = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
@@ -54,7 +81,8 @@ class KafkaPipelineIT extends AnyFunSuite with BeforeAndAfterAll:
     extra.foreach((k, v) => p.put(k, v))
     p
 
-  private def readAll(topic: String, expected: Int): List[(String, String)] =
+  /** Reads until `expected` records arrived, then keeps listening for `settle` more to catch unexpected extras. */
+  private def readAll(topic: String, expected: Int, settle: JDuration = JDuration.ZERO): List[(String, String)] =
     val c = KafkaConsumer[String, String](
       props(
         "group.id"           -> s"it-${UUID.randomUUID}",
@@ -68,6 +96,8 @@ class KafkaPipelineIT extends AnyFunSuite with BeforeAndAfterAll:
       val deadline = java.lang.System.nanoTime + JDuration.ofSeconds(60).toNanos
       var out      = List.empty[(String, String)]
       while out.size < expected && java.lang.System.nanoTime < deadline do out ++= c.poll(JDuration.ofMillis(500)).asScala.map(r => r.key -> r.value)
+      val settled  = java.lang.System.nanoTime + settle.toNanos
+      while java.lang.System.nanoTime < settled do out ++= c.poll(JDuration.ofMillis(500)).asScala.map(r => r.key -> r.value)
       out
     finally c.close()
 
@@ -83,8 +113,8 @@ class KafkaPipelineIT extends AnyFunSuite with BeforeAndAfterAll:
     (valid ++ invalid).zipWithIndex.foreach((p, i) => producer.send(ProducerRecord(in, s"src-$i", p)).get())
     producer.close()
 
-    val config = AppConfig(kafka.getBootstrapServers, "it-group", in, out, dlq, 4, 50, 50.millis, List("API_CALLS_MONTHLY", "STORAGE_GB"), 65536)
-    val fiber  = Unsafe.unsafe(implicit u => Runtime.default.unsafe.runToFuture(NormalizerStream.run(config).provide(Main.layers(config))))
+    val config = appConfig("it-group", in, out, dlq)
+    val fiber  = start(config)
 
     try
       val canonical = readAll(out, valid.size)
@@ -115,14 +145,52 @@ class KafkaPipelineIT extends AnyFunSuite with BeforeAndAfterAll:
       while committed < total && java.lang.System.nanoTime < deadline do Thread.sleep(200)
       assert(committed == total)
 
-      // a second raw copy of a record yields the same event_id: replays are idempotent downstream
+      // a second raw copy of a record (same source key, so same partition) is a duplicate: it is dropped, and its offset is still committed
       val p2            =
         KafkaProducer[String, String](props("key.serializer" -> classOf[StringSerializer].getName, "value.serializer" -> classOf[StringSerializer].getName))
-      p2.send(ProducerRecord(in, "src-replay", valid.head)).get()
+      p2.send(ProducerRecord(in, "src-0", valid.head)).get()
       p2.close()
-      val again         = readAll(out, valid.size + 1)
+      val deadline2     = java.lang.System.nanoTime + JDuration.ofSeconds(30).toNanos
+      while committed < total + 1 && java.lang.System.nanoTime < deadline2 do Thread.sleep(200)
+      assert(committed == total + 1)
+      val again         = readAll(out, valid.size, settle = JDuration.ofSeconds(3))
       def id(s: String) = field(Json.parse(s).toOption.get, "event_id")
-      assert(again.map(r => id(r._2)).count(_ == id(canonical.find(_._2.contains("a-1")).get._2)) == 2)
+      assert(again.size == valid.size, again)
+      assert(again.map(r => id(r._2)).distinct.size == valid.size)
     finally
-      scala.concurrent.Await.result(fiber.cancel(), scala.concurrent.duration.Duration(30, "s"))
+      stop(fiber)
       admin.close()
+
+  test("after a restart (empty Bloom filter) the same input produces no new event_id", IntegrationTest):
+    val in    = "usage.raw.v2"
+    val out   = "usage.recorded.v2"
+    val dlq   = "normalizer.dlq.v2"
+    val admin = Admin.create(props())
+    admin.createTopics(List(in, out, dlq).map(NewTopic(_, 3, 1.toShort)).asJava).all.get()
+
+    val records  =
+      (1 to 5).map(i => s"""{"customer_id":"$cust1","feature_key":"STORAGE_GB","amount":$i,"occurred_at":"2026-11-25T10:00:00Z","source_record_id":"b-$i"}""")
+    val producer =
+      KafkaProducer[String, String](props("key.serializer" -> classOf[StringSerializer].getName, "value.serializer" -> classOf[StringSerializer].getName))
+    records.zipWithIndex.foreach((p, i) => producer.send(ProducerRecord(in, s"src-$i", p)).get())
+    producer.close()
+
+    def committed(group: String): Long         =
+      admin.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata.get.asScala.values.map(_.offset).sum
+    def runUntilCommitted(group: String): Unit =
+      val fiber    = start(appConfig(group, in, out, dlq))
+      val deadline = java.lang.System.nanoTime + JDuration.ofSeconds(60).toNanos
+      try while committed(group) < records.size && java.lang.System.nanoTime < deadline do Thread.sleep(200)
+      finally stop(fiber)
+      assert(committed(group) == records.size)
+
+    try
+      runUntilCommitted("restart-1")
+      val first = readAll(out, records.size)
+      assert(first.size == records.size)
+
+      // a new group id re-reads the whole raw topic, like a restart that lost its offsets, with a brand new in-memory filter
+      runUntilCommitted("restart-2")
+      val all = readAll(out, records.size, settle = JDuration.ofSeconds(3))
+      assert(all.size == records.size, all)
+    finally admin.close()
