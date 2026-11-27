@@ -6,6 +6,11 @@ import zio.config.*
 import zio.config.magnolia.*
 import zio.config.typesafe.*
 
+final case class PostgresConfig(host: String, port: Int, database: String, user: String, password: String, maxConnections: Int)
+
+/** `bucketLength` and the sizing apply per source partition; `retention` should be at least the raw topic retention. */
+final case class DedupConfig(bucketLength: Duration, expectedInsertions: Int, falsePositiveRate: Double, retention: Duration, purgeInterval: Duration)
+
 final case class AppConfig(
     bootstrapServers: String,
     groupId: String,
@@ -16,7 +21,9 @@ final case class AppConfig(
     batchSize: Int,
     batchWindow: Duration,
     allowedFeatureKeys: List[String],
-    maxPayloadChars: Int
+    maxPayloadChars: Int,
+    postgres: PostgresConfig,
+    dedup: DedupConfig
 ):
   def normalizer: NormalizerConfig = NormalizerConfig(allowedFeatureKeys.toSet, maxPayloadChars)
 
