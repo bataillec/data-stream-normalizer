@@ -20,6 +20,19 @@ class NormalizerSpec extends AnyFunSuite:
     s"""{"customerId":"${cust.toUpperCase}","feature":"api-calls-monthly","quantity":"1,200","timestamp":${at.getEpochSecond},"id":"a-1"}"""
   private val variantC = s"""{"Account":"$cust","Metric":"api calls monthly","Value":" 1 200.0 ","time":${at.toEpochMilli}}"""
 
+  test("amounts grouped or padded with Unicode spaces parse"):
+    def amountOf(a: String) =
+      ok(s"""{"customer_id":"$cust","feature_key":"STORAGE_GB","amount":"$a","ts":0}""").map(_.amount)
+    assert(amountOf("1\u202F000") == Right(1000L))
+    assert(amountOf("1\u00A0000") == Right(1000L))
+    assert(amountOf("1\u2009000") == Right(1000L))
+    assert(amountOf("\u00A01 200.0\u202F") == Right(1200L))
+    assert(amountOf("1\u200B000").isLeft)
+
+  test("Unicode padding is trimmed on every field"):
+    val padded = s"""{"customer_id":"\u00A0$cust\u202F","feature_key":"\u00A0STORAGE_GB\u00A0","amount":1,"ts":"\u202F2026-11-25T10:00:00Z\u00A0"}"""
+    assert(ok(padded).isRight)
+
   test("three messy variants normalize to the same event content"):
     val a = ok(variantA).toOption.get
     val b = ok(variantB).toOption.get
