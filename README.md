@@ -63,7 +63,7 @@ Field names are matched ignoring case, `_`, `-` and spaces, with aliases. Three 
 ```
 
 - Timestamps: ISO instant, ISO with offset, `yyyy-MM-dd HH:mm:ss` (read as UTC), epoch seconds (< 1e11) or epoch milliseconds.
-- Amounts: integer >= 1, as a number or a string with `,`, `_` or spaces; `12.0` is accepted, `12.5` is not.
+- Amounts: integer >= 1, as a number or a string grouped with `,`, `_` or any whitespace, including Unicode spaces such as U+00A0 and U+202F; `12.0` is accepted, `12.5` is not.
 - `customer_id` must be a UUID in v1; no lookup from email or account code. `feature_key` must be in `allowed-feature-keys`.
 - `source_record_id` absent: a SHA-256 hash of the canonical content is used (two legitimately identical records collapse into one).
 

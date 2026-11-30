@@ -15,6 +15,11 @@ object Normalizer:
   private val TimestampAliases = List("occurredat", "timestamp", "ts", "time", "eventtime", "date", "createdat")
   private val RecordIdAliases  = List("sourcerecordid", "recordid", "id", "eventid", "uid", "messageid")
 
+  /** Separators and padding: ASCII whitespace plus every Unicode space (U+00A0, U+202F, U+2009, ...). */
+  private val Spaces        = "[\\p{Z}\\s]"
+  private val EdgeSpaces    = s"^$Spaces+|$Spaces+$$"
+  private val GroupingChars = s"[,_]|$Spaces"
+
   private val StrictUuid = "(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}".r
 
   /** Decide where a raw record goes. */
@@ -49,7 +54,7 @@ object Normalizer:
     find(fields, aliases).toRight(NormalizerError.MissingField(name))
 
   private def text(json: Json): String = json match
-    case Json.JStr(s)  => s.trim
+    case Json.JStr(s)  => s.replaceAll(EdgeSpaces, "")
     case Json.JNum(n)  => n.bigDecimal.toPlainString
     case Json.JBool(b) => b.toString
     case other         => other.render
@@ -70,7 +75,7 @@ object Normalizer:
       val raw     = text(json)
       val decimal = json match
         case Json.JNum(n) => Some(n)
-        case _            => Try(BigDecimal(raw.replaceAll("[,\\s_]", ""))).toOption
+        case _            => Try(BigDecimal(raw.replaceAll(GroupingChars, ""))).toOption
       decimal
         .filter(d => d.isWhole && d >= 1 && d <= Long.MaxValue)
         .map(_.toLong)
