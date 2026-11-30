@@ -16,8 +16,8 @@ object Normalizer:
   private val RecordIdAliases  = List("sourcerecordid", "recordid", "id", "eventid", "uid", "messageid")
 
   /** Separators and padding: ASCII whitespace plus every Unicode space (U+00A0, U+202F, U+2009, ...). */
-  private val Spaces = "[\\p{Z}\\s]"
-  private val EdgeSpaces = s"^$Spaces+|$Spaces+$$"
+  private val Spaces        = "[\\p{Z}\\s]"
+  private val EdgeSpaces    = s"^$Spaces+|$Spaces+$$"
   private val GroupingChars = s"[,_]|$Spaces"
 
   private val StrictUuid = "(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}".r
