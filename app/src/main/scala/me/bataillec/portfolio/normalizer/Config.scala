@@ -14,6 +14,9 @@ final case class DedupConfig(bucketLength: Duration, expectedInsertions: Int, fa
 /** The CSV source is off by default. Files appear in `inputDir`, which is polled every `pollInterval`. */
 final case class CsvConfig(enabled: Boolean, inputDir: String, pollInterval: Duration)
 
+/** The HTTP source is off by default. `queueCapacity` counts records accepted but not yet written to Kafka; beyond it requests get `503` with `Retry-After`. */
+final case class HttpConfig(enabled: Boolean, port: Int, queueCapacity: Int, retryAfter: Duration, maxBodyBytes: Int)
+
 final case class AppConfig(
     bootstrapServers: String,
     groupId: String,
@@ -27,7 +30,8 @@ final case class AppConfig(
     maxPayloadChars: Int,
     postgres: PostgresConfig,
     dedup: DedupConfig,
-    csv: CsvConfig
+    csv: CsvConfig,
+    http: HttpConfig
 ):
   def normalizer: NormalizerConfig = NormalizerConfig(allowedFeatureKeys.toSet, maxPayloadChars)
 

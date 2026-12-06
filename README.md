@@ -2,7 +2,7 @@
 
 Real-time ingestion pipeline (ZIO Streams, Kafka, FastParse): parse, dedupe, DLQ, canonical events.
 
-Status: M4 in progress. Kafka raw (JSON) and CSV files to `usage.recorded.v1`, with a dead-letter topic and deduplication (HTTP ingest next). See `BRIEF.md` for the plan.
+Status: M4. Kafka raw (JSON), CSV files and HTTP ingest to `usage.recorded.v1`, with a dead-letter topic and deduplication. See `BRIEF.md` for the plan. See `BRIEF.md` for the plan.
 
 ## Build
 
@@ -64,6 +64,22 @@ parse, dedup and write path as Kafka records, with `source` = `CSV`. Format: UTF
 - Bad rows go to the DLQ with `source_topic` = `csv:<file>`, `source_offset` = the line number (the header is line 1), `payload` = the raw line, key = the file name. New code: `INVALID_CSV` (unparseable line or wrong number of cells).
 - Dropping a file again writes its bad rows to the DLQ again (only valid events are deduplicated).
 - Counter: `normalizer_csv_files_total{result="processed"|"failed"}`.
+
+### HTTP ingest
+
+Set `HTTP_ENABLED=true` (port `HTTP_PORT`, 8081). `POST /ingest` takes one JSON object or an array of them, in the same variants as the Kafka records, with `source` = `HTTP`.
+
+| Status | Meaning |
+|---|---|
+| `202` `{"accepted":n}` | The records are queued. They reach Kafka afterwards, so this is **not** a delivery guarantee: if the response is lost, post again (ids are stable, the dedup drops repeats). |
+| `503` + `Retry-After` | The request does not fit: `http.queue-capacity` (10,000) records are already accepted and not yet written to Kafka. **All or nothing**, no part of the request is queued. |
+| `400` | The body is not JSON. A JSON element that is not a usable record is **accepted** and becomes a dead letter. |
+| `413` | The body exceeds `http.max-body-bytes` (1 MiB). |
+
+- Backpressure is real, not a buffer that hides a slow Kafka: the capacity counts records until their write is acknowledged, and a failing write is retried with backoff, so a Kafka outage fills the queue and clients get `503`.
+- Headers: `traceparent` is propagated to the event; `X-Source-Id` is the dead-letter key (default `http`) and the dedup window is shared by all HTTP records.
+- Dead letters: `source_topic` = `http`, `source_offset` = a sequence number that restarts at 0 with the process.
+- Records accepted but not yet written are lost if the process crashes (the client already got its `202`).
 
 ### Raw record variants
 

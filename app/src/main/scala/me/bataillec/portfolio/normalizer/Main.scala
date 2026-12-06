@@ -19,14 +19,20 @@ object Main extends ZIOAppDefault:
       ZLayer.succeed(config.postgres) >>> SeenStore.postgres
     )
 
-  /** Kafka always, plus the CSV source when enabled, all through one deduplicator. */
+  /** Kafka always, plus the CSV and HTTP sources when enabled, all through one deduplicator. */
   def sources(config: AppConfig): ZIO[Consumer & Producer & SeenStore, Throwable, Unit] =
     ZIO.scoped:
       Pipeline
         .deduplicator(config)
         .flatMap: dedup =>
-          val csv = if config.csv.enabled then List(CsvSource.run(config, dedup)) else Nil
-          ZIO.collectAllParDiscard(NormalizerStream.stream(config, dedup) :: csv)
+          val csv  = if config.csv.enabled then List(CsvSource.run(config, dedup)) else Nil
+          val http =
+            if config.http.enabled then
+              List(
+                ZIO.service[Producer].flatMap(p => HttpSource.serve(config, batch => Pipeline.write(config, dedup, batch).provideEnvironment(ZEnvironment(p))))
+              )
+            else Nil
+          ZIO.collectAllParDiscard(NormalizerStream.stream(config, dedup) :: csv ::: http)
 
   val run: ZIO[ZIOAppArgs, Any, Unit] =
     for

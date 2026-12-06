@@ -107,7 +107,8 @@ class CsvSourceIT extends AnyFunSuite with BeforeAndAfterAll:
       65536,
       PostgresConfig(postgres.getHost, postgres.getMappedPort(5432), postgres.getDatabaseName, postgres.getUsername, postgres.getPassword, 2),
       DedupConfig(10.minutes, 10000, 0.01, 3.days, 1.hour),
-      CsvConfig(enabled = true, dir.toString, 200.millis)
+      CsvConfig(enabled = true, dir.toString, 200.millis),
+      HttpConfig(enabled = false, 0, 10, 1.second, 1024)
     )
     val program        = ZIO.scoped(Pipeline.deduplicator(config).flatMap(CsvSource.run(config, _)))
     val fiber          = Unsafe.unsafe(implicit u => Runtime.default.unsafe.runToFuture(program.provide(Main.layers(config))))
