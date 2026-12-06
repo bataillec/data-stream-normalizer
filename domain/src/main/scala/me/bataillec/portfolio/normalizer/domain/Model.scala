@@ -59,6 +59,7 @@ enum NormalizerError(val code: String, val reason: String):
   case PayloadTooLarge(bytes: Int, max: Int) extends NormalizerError("PAYLOAD_TOO_LARGE", s"payload is $bytes characters, the limit is $max")
   case NotJson(detail: String)               extends NormalizerError("NOT_JSON", detail)
   case NotAnObject                           extends NormalizerError("NOT_AN_OBJECT", "the JSON document is not an object")
+  case InvalidCsv(detail: String)            extends NormalizerError("INVALID_CSV", detail)
   case MissingField(field: String)           extends NormalizerError("MISSING_FIELD", s"required field '$field' is missing")
   case InvalidCustomerId(raw: String)        extends NormalizerError("INVALID_CUSTOMER_ID", s"customer id '${NormalizerError.clip(raw)}' is not a UUID")
   case UnknownFeature(raw: String)           extends NormalizerError("UNKNOWN_FEATURE", s"feature key '${NormalizerError.clip(raw)}' is not allowed")

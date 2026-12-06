@@ -28,19 +28,47 @@ object Normalizer:
       case Right(event) => Outcome.Valid(event.customerId.toString, event, raw.traceparent)
       case Left(error)  => Outcome.Dead(raw.sourceId, DeadLetter(raw, error, now))
 
+  /** One CSV row: `header` names the columns, `raw.payload` is the line, `raw.offset` its 1-based line number and `raw.topic` the file. Without an id column,
+    * the record id is `<file>:<line>`, so dropping the same file again gives the same `event_id`s.
+    */
+  def processCsv(raw: RawRecord, header: List[String], config: NormalizerConfig, now: Instant): Outcome =
+    val result =
+      for
+        _     <- Either.cond(raw.payload.length <= config.maxPayloadChars, (), NormalizerError.PayloadTooLarge(raw.payload.length, config.maxPayloadChars))
+        cells <- Csv.parseLine(raw.payload).left.map(NormalizerError.InvalidCsv(_))
+        _     <- Either.cond(cells.size == header.size, (), NormalizerError.InvalidCsv(s"${cells.size} cells, the header has ${header.size}"))
+        // an empty cell is an absent field
+        fields = header.zip(cells).collect { case (name, cell) if cell.trim.nonEmpty => name -> Json.JStr(cell) }
+        event <- fromFields(index(fields), config, raw.source, Some(s"${raw.key.getOrElse(raw.topic)}:${raw.offset}"))
+      yield event
+    result match
+      case Right(event) => Outcome.Valid(event.customerId.toString, event, raw.traceparent)
+      case Left(error)  => Outcome.Dead(raw.sourceId, DeadLetter(raw, error, now))
+
   def normalize(payload: String, config: NormalizerConfig, source: Source = Source.Kafka): Either[NormalizerError, UsageEvent] =
     for
-      _        <- Either.cond(payload.length <= config.maxPayloadChars, (), NormalizerError.PayloadTooLarge(payload.length, config.maxPayloadChars))
-      json     <- Json.parse(payload).left.map(NormalizerError.NotJson(_))
-      fields   <- json match
-                    case Json.JObj(fs) => Right(index(fs))
-                    case _             => Left(NormalizerError.NotAnObject)
+      _      <- Either.cond(payload.length <= config.maxPayloadChars, (), NormalizerError.PayloadTooLarge(payload.length, config.maxPayloadChars))
+      json   <- Json.parse(payload).left.map(NormalizerError.NotJson(_))
+      fields <- json match
+                  case Json.JObj(fs) => Right(index(fs))
+                  case _             => Left(NormalizerError.NotAnObject)
+      event  <- fromFields(fields, config, source, None)
+    yield event
+
+  /** `defaultRecordId` is used when the record has no id of its own; without it, a hash of the content is used. */
+  private def fromFields(
+      fields: Map[String, Json],
+      config: NormalizerConfig,
+      source: Source,
+      defaultRecordId: Option[String]
+  ): Either[NormalizerError, UsageEvent] =
+    for
       customer <- customerId(fields)
       feature  <- featureKey(fields, config)
       amount   <- amount(fields)
       at       <- occurredAt(fields)
     yield
-      val recordId = recordIdOf(fields).getOrElse(EventId.contentHash(customer, feature, amount, at))
+      val recordId = recordIdOf(fields).orElse(defaultRecordId).getOrElse(EventId.contentHash(customer, feature, amount, at))
       UsageEvent(EventId.forRecord(source.name, recordId), at, customer, feature, amount, recordId, source)
 
   /** Field names are compared ignoring case, `_`, `-` and spaces; the first occurrence of a name wins. */

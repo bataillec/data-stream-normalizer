@@ -43,7 +43,8 @@ class KafkaPipelineIT extends AnyFunSuite with BeforeAndAfterAll:
       List("API_CALLS_MONTHLY", "STORAGE_GB"),
       65536,
       PostgresConfig(postgres.getHost, postgres.getMappedPort(5432), postgres.getDatabaseName, postgres.getUsername, postgres.getPassword, 2),
-      DedupConfig(10.minutes, 10000, 0.01, 3.days, 1.hour)
+      DedupConfig(10.minutes, 10000, 0.01, 3.days, 1.hour),
+      CsvConfig(enabled = false, "unused", 1.second)
     )
 
   private def start(config: AppConfig) =

@@ -27,7 +27,7 @@ object NormalizerStream:
     ZIO.scoped:
       Pipeline.deduplicator(config).flatMap(stream(config, _))
 
-  private def stream(config: AppConfig, dedup: Deduplicator): ZIO[Consumer & Producer, Throwable, Unit] =
+  def stream(config: AppConfig, dedup: Deduplicator): ZIO[Consumer & Producer, Throwable, Unit] =
     ZStream
       .serviceWithStream[Consumer](_.plainStream(Subscription.topics(config.inputTopic), Serde.byteArray, Serde.byteArray))
       .mapZIOPar(config.parallelism): r =>
