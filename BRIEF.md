@@ -1,12 +1,13 @@
-# data-stream-normalizer: project brief (DRAFT)
+# data-stream-normalizer: project brief
 
 > Entry point for a new Claude session. Read this first, then `../platform/docs/ARCHITECTURE.md` (sections 3, 4.3, 7,
 > 9, 12).
 > Paths: this repo is `~/Projects/portfolio/data-stream-normalizer` (origin `git@github.com:bataillec/data-stream-normalizer.git`,
-> branch `main`, one commit, a one-line README). Unless a path starts with `./`, the paths below are relative to the
+> branch `main`). Unless a path starts with `./`, the paths below are relative to the
 > sibling repo `~/Projects/portfolio/platform`, which owns the contracts, compose stack and architecture doc.
-> Status: **draft, 2026-11-25**. Nothing is built. Items marked **OPEN** need a decision from Cam before or during
-> the first milestone. Everything else follows from decisions already taken.
+> Status (2026-12-06): **M0, M1, M2 and M4 are built** (Kafka, CSV and HTTP sources; dedup; DLQ). M3, M5, M6 and M7 are
+> not started. The README describes what is built and is the reference for behaviour; this file keeps the original plan and
+> decisions. Section 7 shows which open questions the build settled.
 
 ## 1. Goal
 
@@ -115,20 +116,20 @@ produced again, with the same `event_id`, and the consumers deduplicate.
 
 Each one ends with something that runs and can be pushed.
 
-| # | Milestone | Done when |
-|---|---|---|
-| M0 | Repo skeleton: sbt multi-project, mise, Scala 3, scalafmt, `-Werror`, GitHub Actions (build, test, image to GHCR), README stub | CI green on an empty pipeline test |
-| M1 | Kafka raw to `usage.recorded.v1` for one raw format (JSON), FastParse, typed validation, DLQ, manual offset commits | Testcontainers test: valid records arrive on the canonical topic and validate against the JSON Schema, invalid ones on the DLQ with the original payload |
-| M2 | Dedup (Bloom buckets plus Postgres `seen_events`), deterministic `event_id` | Test: the same input twice yields one output each; restart in the middle of a batch yields no new `event_id` |
-| M3 | Load generator feeds `usage.raw.v1` (new Gatling or plain producer scenario in `platform/load-generator`, with the skewed customer and a share of malformed records) | End to end in `docker compose --profile streaming` |
-| M4 | Second format (CSV file source), then HTTP ingest with `503` backpressure | Each proven by a test |
-| M5 | `sales.transaction.v1`: schema, parsing, routing | Schema in `platform/contracts/events/`, contract test |
-| M6 | Benchmark and `results.md` in the style of `load-generator/results.md`: records/s, DLQ rate, heap under a 5x burst, with the caveats | Numbers published, including if the 20,000/s target is missed |
-| M7 | `replay` CLI for the DLQ | A DLQ record fixed by hand goes through again |
+| # | Milestone | Done when | Status |
+|---|---|---|---|
+| M0 | Repo skeleton: sbt multi-project, mise, Scala 3, scalafmt, `-Werror`, GitHub Actions (build, test, image to GHCR), README stub | CI green on an empty pipeline test | done |
+| M1 | Kafka raw to `usage.recorded.v1` for one raw format (JSON), FastParse, typed validation, DLQ, manual offset commits | Testcontainers test: valid records arrive on the canonical topic and validate against the JSON Schema, invalid ones on the DLQ with the original payload | done |
+| M2 | Dedup (Bloom buckets plus Postgres `seen_events`), deterministic `event_id` | Test: the same input twice yields one output each; restart in the middle of a batch yields no new `event_id` | done |
+| M3 | Load generator feeds `usage.raw.v1` (new Gatling or plain producer scenario in `platform/load-generator`, with the skewed customer and a share of malformed records) | End to end in `docker compose --profile streaming` | not started (lives in `platform`) |
+| M4 | Second format (CSV file source), then HTTP ingest with `503` backpressure | Each proven by a test | done (CSV, then HTTP) |
+| M5 | `sales.transaction.v1`: schema, parsing, routing | Schema in `platform/contracts/events/`, contract test | not started, needs the sales schema (question 6) |
+| M6 | Benchmark and `results.md` in the style of `load-generator/results.md`: records/s, DLQ rate, heap under a 5x burst, with the caveats | Numbers published, including if the 20,000/s target is missed | not started |
+| M7 | `replay` CLI for the DLQ | A DLQ record fixed by hand goes through again | not started |
 
-Suggested scope for the first working session: **M0 and M1**.
+Next: M5 once the sales content is defined; the `platform` wiring (topics, `streaming` profile, Postgres database, fixtures, submodule) is separate work in that repo.
 
-## 7. OPEN questions (need Cam)
+## 7. Open questions (as built: 1, 2, 3, 5 and 7 were settled with the proposals below; 4 and 6 are still open)
 
 1. **Raw message format.** `usage.raw.v1` has no schema. What does a "messy" record look like: JSON with variant field
    names and units, loose timestamps, string amounts? Proposal: define 2 or 3 deliberately inconsistent variants
