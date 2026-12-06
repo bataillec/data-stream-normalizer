@@ -55,6 +55,13 @@ class NormalizerSpec extends AnyFunSuite:
     assert(json.contains(""""amount":1200,"source":"KAFKA","source_record_id":"a-1"}"""))
     assert(!json.contains("null"))
 
+  test("the source names the event and gives it its own id for the same record id"):
+    val kafka = Normalizer.normalize(variantA, config, Source.Kafka).toOption.get
+    val csv   = Normalizer.normalize(variantA, config, Source.Csv).toOption.get
+    assert(csv.toJson.render.contains(""""source":"CSV""""))
+    assert(csv.sourceRecordId == kafka.sourceRecordId && csv.eventId != kafka.eventId)
+    assert(csv.eventId == EventId.forRecord("CSV", "a-1"))
+
   test("timestamp forms: offset, local date-time, seconds and milliseconds"):
     def at(ts: String) = ok(s"""{"customer_id":"$cust","feature_key":"STORAGE_GB","amount":1,"ts":$ts}""").map(_.occurredAt)
     assert(at("\"2026-11-25T11:00:00+01:00\"") == Right(this.at))

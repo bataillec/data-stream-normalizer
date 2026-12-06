@@ -72,8 +72,8 @@ class BloomBucketsSpec extends AnyFunSuite:
   test("partitions are independent and can be dropped"):
     val p  = new PartitionedBloom(bucket, 1000, 0.001)
     val id = ids(1).head
-    p.mightContain(0, id, t0)
-    p.mightContain(1, id, t0)
-    p.add(0, Seq(id), warm)
-    assert(p.mightContain(0, id, warm))
-    assert(!p.mightContain(1, id, warm))
+    p.mightContain("0", id, t0)
+    p.mightContain("1", id, t0)
+    p.add("0", Seq(id), warm)
+    assert(p.mightContain("0", id, warm))
+    assert(!p.mightContain("1", id, warm))

@@ -24,11 +24,11 @@ object Normalizer:
 
   /** Decide where a raw record goes. */
   def process(raw: RawRecord, config: NormalizerConfig, now: Instant): Outcome =
-    normalize(raw.payload, config) match
+    normalize(raw.payload, config, raw.source) match
       case Right(event) => Outcome.Valid(event.customerId.toString, event, raw.traceparent)
       case Left(error)  => Outcome.Dead(raw.sourceId, DeadLetter(raw, error, now))
 
-  def normalize(payload: String, config: NormalizerConfig): Either[NormalizerError, UsageEvent] =
+  def normalize(payload: String, config: NormalizerConfig, source: Source = Source.Kafka): Either[NormalizerError, UsageEvent] =
     for
       _        <- Either.cond(payload.length <= config.maxPayloadChars, (), NormalizerError.PayloadTooLarge(payload.length, config.maxPayloadChars))
       json     <- Json.parse(payload).left.map(NormalizerError.NotJson(_))
@@ -41,7 +41,7 @@ object Normalizer:
       at       <- occurredAt(fields)
     yield
       val recordId = recordIdOf(fields).getOrElse(EventId.contentHash(customer, feature, amount, at))
-      UsageEvent(EventId.forRecord(UsageEvent.Source, recordId), at, customer, feature, amount, recordId)
+      UsageEvent(EventId.forRecord(source.name, recordId), at, customer, feature, amount, recordId, source)
 
   /** Field names are compared ignoring case, `_`, `-` and spaces; the first occurrence of a name wins. */
   private def index(fields: List[(String, Json)]): Map[String, Json] =

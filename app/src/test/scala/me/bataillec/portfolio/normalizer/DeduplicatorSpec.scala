@@ -12,7 +12,7 @@ class DeduplicatorSpec extends AnyFunSuite:
 
   private def id(n: Int)           = UUID.nameUUIDFromBytes(s"e-$n".getBytes)
   private def bloom                = PartitionedBloom(JDuration.ofMinutes(10), 1000, 0.001)
-  private def cand(p: Int, n: Int) = Candidate(p, id(n))
+  private def cand(p: Int, n: Int) = Candidate(p.toString, id(n))
   private val failing: SeenStore   = new SeenStore:
     def filterSeen(ids: Chunk[UUID]) = ZIO.fail(RuntimeException("down"))
     def markSeen(ids: Chunk[UUID])   = ZIO.fail(RuntimeException("down"))
