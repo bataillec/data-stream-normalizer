@@ -11,6 +11,9 @@ final case class PostgresConfig(host: String, port: Int, database: String, user:
 /** `bucketLength` and the sizing apply per source partition; `retention` should be at least the raw topic retention. */
 final case class DedupConfig(bucketLength: Duration, expectedInsertions: Int, falsePositiveRate: Double, retention: Duration, purgeInterval: Duration)
 
+/** The CSV source is off by default. Files appear in `inputDir`, which is polled every `pollInterval`. */
+final case class CsvConfig(enabled: Boolean, inputDir: String, pollInterval: Duration)
+
 final case class AppConfig(
     bootstrapServers: String,
     groupId: String,
@@ -23,7 +26,8 @@ final case class AppConfig(
     allowedFeatureKeys: List[String],
     maxPayloadChars: Int,
     postgres: PostgresConfig,
-    dedup: DedupConfig
+    dedup: DedupConfig,
+    csv: CsvConfig
 ):
   def normalizer: NormalizerConfig = NormalizerConfig(allowedFeatureKeys.toSet, maxPayloadChars)
 

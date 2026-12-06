@@ -2,7 +2,7 @@
 
 Real-time ingestion pipeline (ZIO Streams, Kafka, FastParse): parse, dedupe, DLQ, canonical events.
 
-Status: M2, Kafka raw (JSON) to `usage.recorded.v1`, with a dead-letter topic and deduplication. See `BRIEF.md` for the plan.
+Status: M4 in progress. Kafka raw (JSON) and CSV files to `usage.recorded.v1`, with a dead-letter topic and deduplication (HTTP ingest next). See `BRIEF.md` for the plan.
 
 ## Build
 
@@ -52,6 +52,19 @@ Behaviours worth knowing:
 - A crash after the write is acknowledged and before the id is recorded produces the record again with the same `event_id` (at-least-once, as before).
 - The Bloom filter has false positives (1% by default), which only cost a Postgres lookup: a "maybe" is always confirmed against the table.
 
+### CSV files
+
+Set `CSV_ENABLED=true` and `CSV_INPUT_DIR`. Every `*.csv` in that folder (polled every `csv.poll-interval`, 5 s) is read as a stream of rows and goes through the same
+parse, dedup and write path as Kafka records, with `source` = `CSV`. Format: UTF-8, comma separated, a header row, fields optionally quoted (`""` is a quote);
+**no multi-line fields**. Header names use the same aliases as the JSON variants, and an empty cell counts as an absent field (`MISSING_FIELD`).
+
+- Drop files **atomically** (write elsewhere or under another extension, then rename into the folder), or a half-written file is read.
+- A file whose rows were all acknowledged moves to `processed/<name>.<epoch-ms>`; one without a usable header moves to `failed/`. If Kafka fails, the file stays and is read again on the next poll.
+- Without an `id` column the record id is `<file name>:<line number>`, so dropping the same file again yields the same `event_id`s and the dedup drops them. The same record id sent over Kafka gets a different `event_id` (the source is part of the UUIDv5).
+- Bad rows go to the DLQ with `source_topic` = `csv:<file>`, `source_offset` = the line number (the header is line 1), `payload` = the raw line, key = the file name. New code: `INVALID_CSV` (unparseable line or wrong number of cells).
+- Dropping a file again writes its bad rows to the DLQ again (only valid events are deduplicated).
+- Counter: `normalizer_csv_files_total{result="processed"|"failed"}`.
+
 ### Raw record variants
 
 Field names are matched ignoring case, `_`, `-` and spaces, with aliases. Three examples that normalize to the same event:
@@ -71,7 +84,7 @@ Field names are matched ignoring case, `_`, `-` and spaces, with aliases. Three 
 
 JSON with `error_code`, `reason` (no stack trace), `source_topic`, `source_partition`, `source_offset`, `failed_at`, the original `payload`,
 and `source_key` / `traceparent` when present. Codes: `NOT_JSON`, `NOT_AN_OBJECT`, `PAYLOAD_TOO_LARGE`, `MISSING_FIELD`, `INVALID_CUSTOMER_ID`,
-`UNKNOWN_FEATURE`, `INVALID_AMOUNT`, `INVALID_TIMESTAMP`.
+`UNKNOWN_FEATURE`, `INVALID_AMOUNT`, `INVALID_TIMESTAMP`, `INVALID_CSV`.
 
 ### Testing
 

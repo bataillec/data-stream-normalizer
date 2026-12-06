@@ -109,3 +109,32 @@ class NormalizerSpec extends AnyFunSuite:
   test("a long bad value is clipped in the reason"):
     val reason = Normalizer.normalize(s"""{"customer_id":"${"x" * 500}","feature_key":"STORAGE_GB","amount":1,"ts":0}""", config).left.toOption.get.reason
     assert(reason.length < 200)
+
+  private val header                          = List("Account", "Metric", "Value", "time", "id")
+  private def row(line: String, n: Long = 2L) =
+    Normalizer.processCsv(RawRecord("csv:usage.csv", 0, n, Some("usage.csv"), line, None, Source.Csv), header, config, at)
+
+  test("a CSV row is normalized with the same aliases as JSON, with source CSV"):
+    row(s""""$cust","api calls monthly"," 1,200 ",1764065000,r-1""") match
+      case Outcome.Valid(key, e, _) =>
+        assert(key == cust && e.amount == 1200 && e.source == Source.Csv && e.sourceRecordId == "r-1")
+        assert(e.eventId == EventId.forRecord("CSV", "r-1"))
+      case other                    => fail(other.toString)
+
+  test("without an id cell the record id is file:line, so re-dropping the file gives the same event_id"):
+    def event(n: Long) = row(s"$cust,storage-gb,5,1764065000,", n) match
+      case Outcome.Valid(_, e, _) => e
+      case other                  => fail(other.toString)
+    assert(event(3).sourceRecordId == "usage.csv:3")
+    assert(event(3).eventId == event(3).eventId && event(3).eventId != event(4).eventId)
+
+  test("CSV rows that cannot be used go to the dead letters with the line as payload"):
+    def code(line: String) = row(line) match
+      case Outcome.Dead(key, l) => assert(key == "usage.csv" && l.raw.payload == line); l.error.code
+      case other                => fail(other.toString)
+    assert(code("a,b") == "INVALID_CSV")
+    assert(code(s"""$cust,"open,5,1764065000,x""") == "INVALID_CSV")
+    assert(code(s"$cust,storage-gb,,1764065000,x") == "MISSING_FIELD")
+    assert(code(s"nope,storage-gb,5,1764065000,x") == "INVALID_CUSTOMER_ID")
+    assert(code(s"$cust,cpu,5,1764065000,x") == "UNKNOWN_FEATURE")
+    assert(code("x" * 70000) == "PAYLOAD_TOO_LARGE")
