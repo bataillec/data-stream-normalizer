@@ -3,6 +3,12 @@ package me.bataillec.portfolio.normalizer.domain
 import java.time.Instant
 import java.util.UUID
 
+/** Where a record entered the service. `name` is the `source` value of the canonical event. */
+enum Source(val name: String):
+  case Kafka extends Source("KAFKA")
+  case Csv   extends Source("CSV")
+  case Http  extends Source("HTTP")
+
 /** One message read from the raw topic. `payload` is the value decoded as UTF-8 (empty for a tombstone). */
 final case class RawRecord(
     topic: String,
@@ -10,7 +16,8 @@ final case class RawRecord(
     offset: Long,
     key: Option[String],
     payload: String,
-    traceparent: Option[String]
+    traceparent: Option[String],
+    source: Source = Source.Kafka
 ):
   /** Identifies where the record came from: the message key, or topic-partition when there is none. */
   def sourceId: String = key.getOrElse(s"$topic-$partition")
@@ -22,10 +29,9 @@ final case class UsageEvent(
     customerId: UUID,
     featureKey: String,
     amount: Long,
-    sourceRecordId: String
+    sourceRecordId: String,
+    source: Source = Source.Kafka
 ):
-  def source: String = UsageEvent.Source
-
   def toJson: Json =
     import Json.*
     JObj(
@@ -38,7 +44,7 @@ final case class UsageEvent(
         "customer_id"      -> JStr(customerId.toString),
         "feature_key"      -> JStr(featureKey),
         "amount"           -> JNum(amount),
-        "source"           -> JStr(source),
+        "source"           -> JStr(source.name),
         "source_record_id" -> JStr(sourceRecordId)
       )
     )
@@ -47,7 +53,6 @@ object UsageEvent:
   val EventType     = "USAGE_RECORDED"
   val Producer      = "data-stream-normalizer"
   val SchemaVersion = 1
-  val Source        = "KAFKA"
 
 /** Everything that can make a raw record unusable. The `code` is stable and goes to the dead-letter topic. */
 enum NormalizerError(val code: String, val reason: String):

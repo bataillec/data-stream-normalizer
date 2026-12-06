@@ -64,13 +64,13 @@ final class BloomBuckets(bucketLength: Duration, expectedInsertions: Int, falseP
     rotate(now)
     ids.foreach(current.add)
 
-/** One `BloomBuckets` per source partition, created on first use. */
+/** One `BloomBuckets` per source partition (a Kafka partition, a file, the HTTP queue), created on first use. */
 final class PartitionedBloom(bucketLength: Duration, expectedInsertions: Int, falsePositiveRate: Double):
-  private val perPartition = new java.util.concurrent.ConcurrentHashMap[Int, BloomBuckets]()
+  private val perPartition = new java.util.concurrent.ConcurrentHashMap[String, BloomBuckets]()
 
-  private def of(partition: Int): BloomBuckets =
+  private def of(partition: String): BloomBuckets =
     perPartition.computeIfAbsent(partition, _ => new BloomBuckets(bucketLength, expectedInsertions, falsePositiveRate))
 
-  def mightContain(partition: Int, id: UUID, now: Instant): Boolean = of(partition).mightContain(id, now)
+  def mightContain(partition: String, id: UUID, now: Instant): Boolean = of(partition).mightContain(id, now)
 
-  def add(partition: Int, ids: Iterable[UUID], now: Instant): Unit = of(partition).add(ids, now)
+  def add(partition: String, ids: Iterable[UUID], now: Instant): Unit = of(partition).add(ids, now)

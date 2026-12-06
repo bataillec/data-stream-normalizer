@@ -6,7 +6,7 @@ import zio.*
 import java.util.UUID
 
 /** One candidate event in a batch: where it came from and its id. */
-final case class Candidate(partition: Int, eventId: UUID)
+final case class Candidate(partition: String, eventId: UUID)
 
 /** Two-tier duplicate detection. The in-memory Bloom filters answer "never seen" for most records; only "maybe" goes to the `SeenStore`.
   *
