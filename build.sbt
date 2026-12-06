@@ -23,6 +23,10 @@ lazy val domain = project
     libraryDependencies += "com.lihaoyi" %% "fastparse" % "3.1.1"
   )
 
+// zio-http 3.12 needs zio-schema 1.x, zio-jdbc 0.1.2 was built against 0.4.x and only uses it for statement encoding.
+// The integration tests exercise every SeenStore query against Postgres, which is how this pairing is checked.
+ThisBuild / libraryDependencySchemes += "dev.zio" %% "zio-schema" % VersionScheme.Always
+
 lazy val app = project
   .in(file("app"))
   .dependsOn(domain)
@@ -34,6 +38,7 @@ lazy val app = project
       "dev.zio"       %% "zio"                 % zioVersion,
       "dev.zio"       %% "zio-streams"         % zioVersion,
       "dev.zio"       %% "zio-kafka"           % "4.2.0",
+      "dev.zio"       %% "zio-http"            % "3.12.0",
       "dev.zio"       %% "zio-config"          % zioConfigVersion,
       "dev.zio"       %% "zio-config-typesafe" % zioConfigVersion,
       "dev.zio"       %% "zio-config-magnolia" % zioConfigVersion,
