@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://portfolio.dev/events/sales-transaction.v1.schema.json",
+  "title": "SalesTransaction",
+  "description": "Canonical sales event. Kafka key: customer_id. Idempotency key: event_id. amount_minor is in the minor unit of currency (ISO 4217) and is positive for both types: a REFUND is subtracted by the consumer.",
+  "allOf": [{ "$ref": "envelope.v1.schema.json" }],
+  "type": "object",
+  "required": ["customer_id", "transaction_type", "amount_minor", "currency", "source", "source_record_id"],
+  "properties": {
+    "event_type": { "const": "SALES_TRANSACTION" },
+    "customer_id": { "type": "string", "format": "uuid" },
+    "transaction_type": { "enum": ["SALE", "REFUND"] },
+    "amount_minor": { "type": "integer", "minimum": 1 },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "source": { "enum": ["HTTP", "CSV", "KAFKA", "LOG"] },
+    "source_record_id": { "type": "string", "minLength": 1 }
+  }
+}

@@ -31,9 +31,11 @@ final case class AppConfig(
     postgres: PostgresConfig,
     dedup: DedupConfig,
     csv: CsvConfig,
-    http: HttpConfig
+    http: HttpConfig,
+    salesTopic: String = "sales.transaction.v1",
+    allowedCurrencies: List[String] = List("EUR", "USD", "GBP")
 ):
-  def normalizer: NormalizerConfig = NormalizerConfig(allowedFeatureKeys.toSet, maxPayloadChars)
+  def normalizer: NormalizerConfig = NormalizerConfig(allowedFeatureKeys.toSet, maxPayloadChars, allowedCurrencies.toSet)
 
 object AppConfig:
   private val descriptor = deriveConfig[AppConfig].mapKey(toKebabCase).nested("normalizer")

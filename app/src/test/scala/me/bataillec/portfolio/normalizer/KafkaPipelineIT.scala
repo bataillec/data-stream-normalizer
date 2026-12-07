@@ -68,12 +68,14 @@ class KafkaPipelineIT extends AnyFunSuite with BeforeAndAfterAll:
     s"""{"customer_id":"$cust1","feature_key":"STORAGE_GB","amount":-4,"ts":0}"""
   )
 
-  private val schema =
+  private def schemaOf(name: String) =
     val registry = SchemaRegistry.withDialect(
       Dialects.getDraft202012,
       b => b.schemaIdResolvers(r => r.mapPrefix("https://portfolio.dev/events/", "classpath:contracts/events/"))
     )
-    registry.getSchema(SchemaLocation.of("classpath:contracts/events/usage-recorded.v1.schema.json"))
+    registry.getSchema(SchemaLocation.of(s"classpath:contracts/events/$name.v1.schema.json"))
+
+  private val schema = schemaOf("usage-recorded")
 
   private def assertFormats(ctx: ExecutionContext): Unit = ctx.executionConfig(c => c.formatAssertionsEnabled(true))
 
@@ -196,3 +198,38 @@ class KafkaPipelineIT extends AnyFunSuite with BeforeAndAfterAll:
       val all = readAll(out, records.size, settle = JDuration.ofSeconds(3))
       assert(all.size == records.size, all)
     finally admin.close()
+
+  test("sales and usage share the raw topic and each reaches its own canonical topic", IntegrationTest):
+    val in    = "usage.raw.v3"
+    val out   = "usage.recorded.v3"
+    val sales = "sales.transaction.it"
+    val dlq   = "normalizer.dlq.v3"
+    val admin = Admin.create(props())
+    admin.createTopics(List(in, out, sales, dlq).map(NewTopic(_, 3, 1.toShort)).asJava).all.get()
+
+    def sale(kind: String, currency: String) =
+      s"""{"record_type":"$kind","customer_id":"$cust1","amount_minor":4999,"currency":"$currency","occurred_at":"2026-12-07T10:00:00Z","transaction_id":"c-1"}"""
+    // same record id for the usage record, the sale and its refund, and the sale sent twice: one key, so one partition and one dedup window
+    val usage                                = s"""{"customer_id":"$cust1","feature_key":"STORAGE_GB","amount":1,"ts":0,"id":"c-1"}"""
+    val records                              = List(usage, sale("sale", "EUR"), sale("refund", "EUR"), sale("sale", "EUR"), sale("sale", "XXX"))
+    val producer                             =
+      KafkaProducer[String, String](props("key.serializer" -> classOf[StringSerializer].getName, "value.serializer" -> classOf[StringSerializer].getName))
+    records.foreach(p => producer.send(ProducerRecord(in, "src", p)).get())
+    producer.close()
+
+    val fiber = start(appConfig("it-sales", in, out, dlq).copy(salesTopic = sales))
+    try
+      val events   = readAll(sales, 2, settle = JDuration.ofSeconds(3))
+      assert(events.size == 2, events)
+      val contract = schemaOf("sales-transaction")
+      events.foreach: (key, value) =>
+        val errors = contract.validate(value, InputFormat.JSON, (ctx: ExecutionContext) => assertFormats(ctx)).asScala.toList
+        assert(errors.isEmpty, s"$value: $errors")
+        assert(key == cust1)
+      assert(events.count(_._2.contains(""""transaction_type":"REFUND"""")) == 1)
+      assert(readAll(out, 1, settle = JDuration.ofSeconds(3)).size == 1)
+      val dead     = readAll(dlq, 1)
+      assert(dead.size == 1 && dead.head._2.contains("UNKNOWN_CURRENCY"), dead)
+    finally
+      stop(fiber)
+      admin.close()
