@@ -5,8 +5,8 @@
 > Paths: this repo is `~/Projects/portfolio/data-stream-normalizer` (origin `git@github.com:bataillec/data-stream-normalizer.git`,
 > branch `main`). Unless a path starts with `./`, the paths below are relative to the
 > sibling repo `~/Projects/portfolio/platform`, which owns the contracts, compose stack and architecture doc.
-> Status (2026-12-07): **M0, M1, M2, M4 and M5 are built** (Kafka, CSV and HTTP sources; dedup; DLQ; sales from Kafka).
-> M3 lives in `platform`; M6 and M7 are not started. The README describes what is built and is the reference for behaviour; this file keeps the original plan and
+> Status (2026-12-07): **M0, M1, M2, M4 and M5 are built, M6 is measured** (Kafka, CSV and HTTP sources; dedup; DLQ; sales from Kafka).
+> M3 lives in `platform`; M7 is not started. The README describes what is built and is the reference for behaviour; this file keeps the original plan and
 > decisions. Section 7 shows which open questions the build settled.
 
 ## 1. Goal
@@ -124,10 +124,10 @@ Each one ends with something that runs and can be pushed.
 | M3 | Load generator feeds `usage.raw.v1` (new Gatling or plain producer scenario in `platform/load-generator`, with the skewed customer and a share of malformed records) | End to end in `docker compose --profile streaming` | not started (lives in `platform`) |
 | M4 | Second format (CSV file source), then HTTP ingest with `503` backpressure | Each proven by a test | done (CSV, then HTTP) |
 | M5 | `sales.transaction.v1`: schema, parsing, routing | Schema in `platform/contracts/events/`, contract test | done (Kafka only) |
-| M6 | Benchmark and `results.md` in the style of `load-generator/results.md`: records/s, DLQ rate, heap under a 5x burst, with the caveats | Numbers published, including if the 20,000/s target is missed | not started |
+| M6 | Benchmark and `results.md` in the style of `load-generator/results.md`: records/s, DLQ rate, heap under a 5x burst, with the caveats | Numbers published, including if the 20,000/s target is missed | done: [results](https://github.com/bataillec/platform/blob/main/load-generator/results-normalizer.md) in `platform`. Target missed just after a start, at the line once warm |
 | M7 | `replay` CLI for the DLQ | A DLQ record fixed by hand goes through again | not started |
 
-Next: M6. The `platform` wiring (topics, `streaming` profile, Postgres database, fixtures, submodule) is separate work in that repo.
+Next: M7. The `platform` wiring (topics, `streaming` profile, Postgres database, fixtures, submodule) is separate work in that repo.
 
 ## 7. Open questions (as built: 1, 2, 3, 5 and 7 were settled with the proposals below, 6 on 2026-12-07; 4 is still open)
 
