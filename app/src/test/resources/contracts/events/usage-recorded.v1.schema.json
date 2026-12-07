@@ -5,13 +5,13 @@
   "description": "Canonical usage event. Kafka key: customer_id. Idempotency key: event_id.",
   "allOf": [{ "$ref": "envelope.v1.schema.json" }],
   "type": "object",
-  "required": ["customer_id", "feature_key", "amount", "source"],
+  "required": ["customer_id", "feature_key", "amount", "source", "source_record_id"],
   "properties": {
     "event_type": { "const": "USAGE_RECORDED" },
     "customer_id": { "type": "string", "format": "uuid" },
     "feature_key": { "type": "string", "maxLength": 100 },
     "amount": { "type": "integer", "minimum": 1 },
     "source": { "enum": ["HTTP", "CSV", "KAFKA", "LOG"] },
-    "source_record_id": { "type": ["string", "null"] }
+    "source_record_id": { "type": "string", "minLength": 1 }
   }
 }
