@@ -24,6 +24,13 @@ object EventId:
   /** `event_id` = UUIDv5(source, source_record_id). */
   def forRecord(source: String, sourceRecordId: String): UUID = uuidV5(Namespace, s"$source:$sourceRecordId")
 
+  /** Namespace of the sales ids: a sale and a usage record with the same record id must not look like duplicates. Never change it. */
+  val SalesNamespace: UUID = UUID.fromString("c7a1e5d2-3b94-4f6a-8e0d-91b4c6a2f7d3")
+
+  /** Sales `event_id`. The type is part of the name, so a refund that reuses the id of its sale is still its own event. */
+  def forSale(source: String, transactionType: String, sourceRecordId: String): UUID =
+    uuidV5(SalesNamespace, s"$source:$transactionType:$sourceRecordId")
+
   /** Stand-in `source_record_id` for records that carry none: a hash of their canonical content. */
   def contentHash(customerId: UUID, featureKey: String, amount: Long, occurredAt: java.time.Instant): String =
     val canonical = s"$customerId|$featureKey|$amount|$occurredAt"

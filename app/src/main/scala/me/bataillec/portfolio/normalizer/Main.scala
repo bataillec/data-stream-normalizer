@@ -38,7 +38,8 @@ object Main extends ZIOAppDefault:
     for
       args   <- ZIOAppArgs.getArgs
       config <- AppConfig.load
-      _      <- ZIO.logInfo(s"reading ${config.inputTopic}, writing ${config.outputTopic} and ${config.dlqTopic} on ${config.bootstrapServers}")
+      _      <-
+        ZIO.logInfo(s"reading ${config.inputTopic}, writing ${config.outputTopic}, ${config.salesTopic} and ${config.dlqTopic} on ${config.bootstrapServers}")
       // --check validates the configuration and exits (used as the image smoke test)
       _      <- if args.contains("--check") then ZIO.logInfo("configuration ok") else sources(config).provideLayer(layers(config))
     yield ()

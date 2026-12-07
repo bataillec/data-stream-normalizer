@@ -10,7 +10,11 @@ class NormalizerSpec extends AnyFunSuite:
   private val at     = Instant.parse("2026-11-25T10:00:00Z")
   private val now    = Instant.parse("2026-11-26T00:00:00Z")
 
-  private def ok(payload: String)  = Normalizer.normalize(payload, config)
+  private def usage(event: CanonicalEvent): UsageEvent = event match
+    case u: UsageEvent => u
+    case other         => fail(other.toString)
+
+  private def ok(payload: String)  = Normalizer.normalize(payload, config).map(usage)
   private def err(payload: String) = Normalizer.normalize(payload, config).left.toOption.map(_.code)
 
   // The three raw variants the README documents.
@@ -56,8 +60,8 @@ class NormalizerSpec extends AnyFunSuite:
     assert(!json.contains("null"))
 
   test("the source names the event and gives it its own id for the same record id"):
-    val kafka = Normalizer.normalize(variantA, config, Source.Kafka).toOption.get
-    val csv   = Normalizer.normalize(variantA, config, Source.Csv).toOption.get
+    val kafka = usage(Normalizer.normalize(variantA, config, Source.Kafka).toOption.get)
+    val csv   = usage(Normalizer.normalize(variantA, config, Source.Csv).toOption.get)
     assert(csv.toJson.render.contains(""""source":"CSV""""))
     assert(csv.sourceRecordId == kafka.sourceRecordId && csv.eventId != kafka.eventId)
     assert(csv.eventId == EventId.forRecord("CSV", "a-1"))
@@ -89,7 +93,7 @@ class NormalizerSpec extends AnyFunSuite:
   test("routing: valid records are keyed by customer, invalid ones by source id, with the original payload"):
     val good  = RawRecord("usage.raw.v1", 3, 41L, Some("src-7"), variantA, Some("00-abc-def-01"))
     Normalizer.process(good, config, now) match
-      case Outcome.Valid(key, event, trace) => assert(key == cust && event.amount == 1200 && trace.contains("00-abc-def-01"))
+      case Outcome.Valid(key, event, trace) => assert(key == cust && usage(event).amount == 1200 && trace.contains("00-abc-def-01"))
       case other                            => fail(other.toString)
     val bad   = RawRecord("usage.raw.v1", 3, 42L, None, "{oops", None)
     Normalizer.process(bad, config, now) match
@@ -117,7 +121,7 @@ class NormalizerSpec extends AnyFunSuite:
   test("a CSV row is normalized with the same aliases as JSON, with source CSV"):
     row(s""""$cust","api calls monthly"," 1,200 ",1764065000,r-1""") match
       case Outcome.Valid(key, e, _) =>
-        assert(key == cust && e.amount == 1200 && e.source == Source.Csv && e.sourceRecordId == "r-1")
+        assert(key == cust && usage(e).amount == 1200 && e.source == Source.Csv && e.sourceRecordId == "r-1")
         assert(e.eventId == EventId.forRecord("CSV", "r-1"))
       case other                    => fail(other.toString)
 

@@ -2,7 +2,7 @@
 
 Real-time ingestion pipeline (ZIO Streams, Kafka, FastParse): parse, dedupe, DLQ, canonical events.
 
-Status: M4. Kafka raw (JSON), CSV files and HTTP ingest to `usage.recorded.v1`, with a dead-letter topic and deduplication. See `BRIEF.md` for the plan. See `BRIEF.md` for the plan.
+Status: M5. Kafka raw (JSON), CSV files and HTTP ingest to `usage.recorded.v1`, sales from Kafka to `sales.transaction.v1`, with a dead-letter topic and deduplication. See `BRIEF.md` for the plan.
 
 ## Build
 
@@ -96,11 +96,27 @@ Field names are matched ignoring case, `_`, `-` and spaces, with aliases. Three 
 - `customer_id` must be a UUID in v1; no lookup from email or account code. `feature_key` must be in `allowed-feature-keys`.
 - `source_record_id` absent: a SHA-256 hash of the canonical content is used (two legitimately identical records collapse into one).
 
+### Sales records
+
+Sales share the inputs with usage. `record_type` says which a record is: `sale` or `refund` go to `sales.transaction.v1` (key `customer_id`);
+`usage`, or no `record_type`, is usage as above; anything else is a dead letter. **Only Kafka accepts sales for now**: over CSV or HTTP they are
+dead-lettered with `SALES_NOT_ACCEPTED`.
+
+```json
+{"record_type":"sale","customer_id":"0b1f6c1e-3c1d-4f8e-9d7a-5a2c8e4b7f10","amount_minor":4999,"currency":"EUR","occurred_at":"2026-12-07T10:00:00Z","transaction_id":"tx-1"}
+```
+
+- `amount_minor` (or `amount_cents`, `total_minor`, `total_cents`) is a positive integer in the minor unit of the currency. A bare `amount` is not read, because its unit is unknown. A refund is positive too: its type says to subtract it.
+- `currency` (or `currency_code`, `ccy`) must be in `allowed-currencies` (`EUR`, `USD`, `GBP`).
+- `transaction_id` (or `tx_id`, or the usage id aliases) is **required**: with a content hash, two identical purchases would collapse into one.
+- `event_id` is a UUIDv5 of source, transaction type and record id, in a namespace of its own. A sale never deduplicates against a usage record, and a refund that reuses the id of its sale is kept.
+
 ### Dead letters
 
 JSON with `error_code`, `reason` (no stack trace), `source_topic`, `source_partition`, `source_offset`, `failed_at`, the original `payload`,
 and `source_key` / `traceparent` when present. Codes: `NOT_JSON`, `NOT_AN_OBJECT`, `PAYLOAD_TOO_LARGE`, `MISSING_FIELD`, `INVALID_CUSTOMER_ID`,
-`UNKNOWN_FEATURE`, `INVALID_AMOUNT`, `INVALID_TIMESTAMP`, `INVALID_CSV`.
+`UNKNOWN_FEATURE`, `INVALID_AMOUNT`, `INVALID_TIMESTAMP`, `INVALID_CSV`,
+`UNKNOWN_RECORD_TYPE`, `UNKNOWN_CURRENCY`, `SALES_NOT_ACCEPTED`.
 
 ### Testing
 

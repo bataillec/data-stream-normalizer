@@ -5,8 +5,8 @@
 > Paths: this repo is `~/Projects/portfolio/data-stream-normalizer` (origin `git@github.com:bataillec/data-stream-normalizer.git`,
 > branch `main`). Unless a path starts with `./`, the paths below are relative to the
 > sibling repo `~/Projects/portfolio/platform`, which owns the contracts, compose stack and architecture doc.
-> Status (2026-12-06): **M0, M1, M2 and M4 are built** (Kafka, CSV and HTTP sources; dedup; DLQ). M3, M5, M6 and M7 are
-> not started. The README describes what is built and is the reference for behaviour; this file keeps the original plan and
+> Status (2026-12-07): **M0, M1, M2, M4 and M5 are built** (Kafka, CSV and HTTP sources; dedup; DLQ; sales from Kafka).
+> M3 lives in `platform`; M6 and M7 are not started. The README describes what is built and is the reference for behaviour; this file keeps the original plan and
 > decisions. Section 7 shows which open questions the build settled.
 
 ## 1. Goal
@@ -123,13 +123,13 @@ Each one ends with something that runs and can be pushed.
 | M2 | Dedup (Bloom buckets plus Postgres `seen_events`), deterministic `event_id` | Test: the same input twice yields one output each; restart in the middle of a batch yields no new `event_id` | done |
 | M3 | Load generator feeds `usage.raw.v1` (new Gatling or plain producer scenario in `platform/load-generator`, with the skewed customer and a share of malformed records) | End to end in `docker compose --profile streaming` | not started (lives in `platform`) |
 | M4 | Second format (CSV file source), then HTTP ingest with `503` backpressure | Each proven by a test | done (CSV, then HTTP) |
-| M5 | `sales.transaction.v1`: schema, parsing, routing | Schema in `platform/contracts/events/`, contract test | not started, needs the sales schema (question 6) |
+| M5 | `sales.transaction.v1`: schema, parsing, routing | Schema in `platform/contracts/events/`, contract test | done (Kafka only) |
 | M6 | Benchmark and `results.md` in the style of `load-generator/results.md`: records/s, DLQ rate, heap under a 5x burst, with the caveats | Numbers published, including if the 20,000/s target is missed | not started |
 | M7 | `replay` CLI for the DLQ | A DLQ record fixed by hand goes through again | not started |
 
-Next: M5 once the sales content is defined; the `platform` wiring (topics, `streaming` profile, Postgres database, fixtures, submodule) is separate work in that repo.
+Next: M6. The `platform` wiring (topics, `streaming` profile, Postgres database, fixtures, submodule) is separate work in that repo.
 
-## 7. Open questions (as built: 1, 2, 3, 5 and 7 were settled with the proposals below; 4 and 6 are still open)
+## 7. Open questions (as built: 1, 2, 3, 5 and 7 were settled with the proposals below, 6 on 2026-12-07; 4 is still open)
 
 1. **Raw message format.** `usage.raw.v1` has no schema. What does a "messy" record look like: JSON with variant field
    names and units, loose timestamps, string amounts? Proposal: define 2 or 3 deliberately inconsistent variants
@@ -148,6 +148,8 @@ Next: M5 once the sales content is defined; the `platform` wiring (topics, `stre
    same instance, with its own role.
 6. **Timeline of sales data.** Is `sales.transaction.v1` content (fields, currency, refunds) defined anywhere? Not
    in the repo. It can wait until M5, but billing and Spark depend on it.
+   **Settled:** `SALE` or `REFUND`, `amount_minor`, `currency` (allow-list); sales share the inputs with usage, told apart by
+   `record_type`; Kafka only in M5.
 7. **Exact `feature_key` validation.** A fixed allow-list (`API_CALLS_MONTHLY`, `STORAGE_GB`) in config, or accept
    any string up to 100 chars like the schema? Proposal: allow-list in config, unknown key goes to the DLQ.
 8. ~~Repo creation.~~ **Settled:** the repo exists locally with its GitHub remote and a README. Not an open question

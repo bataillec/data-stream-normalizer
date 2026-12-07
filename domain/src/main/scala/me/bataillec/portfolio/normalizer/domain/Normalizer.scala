@@ -1,19 +1,26 @@
 package me.bataillec.portfolio.normalizer.domain
 
 import java.time.{Instant, LocalDateTime, OffsetDateTime, ZoneOffset}
-import java.util.UUID
+import java.util.{Locale, UUID}
 import scala.util.Try
 
 /** Settings the pure logic needs. */
-final case class NormalizerConfig(allowedFeatureKeys: Set[String], maxPayloadChars: Int = 65536)
+final case class NormalizerConfig(allowedFeatureKeys: Set[String], maxPayloadChars: Int = 65536, allowedCurrencies: Set[String] = Set("EUR", "USD", "GBP"))
 
-/** Turns one messy raw record into a canonical usage event, or a typed error. Nothing here throws. */
+/** Turns one messy raw record into a canonical usage or sales event, or a typed error. Nothing here throws. `record_type` (`usage`, `sale` or `refund`) picks
+  * which; a record without it is usage.
+  */
 object Normalizer:
   private val CustomerAliases  = List("customerid", "customer", "customeruuid", "account", "accountid", "custid")
   private val FeatureAliases   = List("featurekey", "feature", "metric", "meter", "featurename")
   private val AmountAliases    = List("amount", "quantity", "qty", "value", "units", "count")
   private val TimestampAliases = List("occurredat", "timestamp", "ts", "time", "eventtime", "date", "createdat")
   private val RecordIdAliases  = List("sourcerecordid", "recordid", "id", "eventid", "uid", "messageid")
+
+  private val RecordTypeAliases    = List("recordtype")
+  private val MinorAmountAliases   = List("amountminor", "amountcents", "totalminor", "totalcents")
+  private val CurrencyAliases      = List("currency", "currencycode", "ccy")
+  private val TransactionIdAliases = "transactionid" :: "txid" :: RecordIdAliases
 
   /** Separators and padding: ASCII whitespace plus every Unicode space (U+00A0, U+202F, U+2009, ...). */
   private val Spaces        = "[\\p{Z}\\s]"
@@ -39,24 +46,61 @@ object Normalizer:
         _     <- Either.cond(cells.size == header.size, (), NormalizerError.InvalidCsv(s"${cells.size} cells, the header has ${header.size}"))
         // an empty cell is an absent field
         fields = header.zip(cells).collect { case (name, cell) if cell.trim.nonEmpty => name -> Json.JStr(cell) }
-        event <- fromFields(index(fields), config, raw.source, Some(s"${raw.key.getOrElse(raw.topic)}:${raw.offset}"))
+        event <- route(index(fields), config, raw.source, Some(s"${raw.key.getOrElse(raw.topic)}:${raw.offset}"))
       yield event
     result match
       case Right(event) => Outcome.Valid(event.customerId.toString, event, raw.traceparent)
       case Left(error)  => Outcome.Dead(raw.sourceId, DeadLetter(raw, error, now))
 
-  def normalize(payload: String, config: NormalizerConfig, source: Source = Source.Kafka): Either[NormalizerError, UsageEvent] =
+  def normalize(payload: String, config: NormalizerConfig, source: Source = Source.Kafka): Either[NormalizerError, CanonicalEvent] =
     for
       _      <- Either.cond(payload.length <= config.maxPayloadChars, (), NormalizerError.PayloadTooLarge(payload.length, config.maxPayloadChars))
       json   <- Json.parse(payload).left.map(NormalizerError.NotJson(_))
       fields <- json match
                   case Json.JObj(fs) => Right(index(fs))
                   case _             => Left(NormalizerError.NotAnObject)
-      event  <- fromFields(fields, config, source, None)
+      event  <- route(fields, config, source, None)
     yield event
 
+  private def route(
+      fields: Map[String, Json],
+      config: NormalizerConfig,
+      source: Source,
+      defaultRecordId: Option[String]
+  ): Either[NormalizerError, CanonicalEvent] =
+    find(fields, RecordTypeAliases).map(text) match
+      case None      => usage(fields, config, source, defaultRecordId)
+      case Some(raw) =>
+        raw.toLowerCase(Locale.ROOT) match
+          case "usage"  => usage(fields, config, source, defaultRecordId)
+          case "sale"   => sale(TransactionType.Sale, fields, config, source)
+          case "refund" => sale(TransactionType.Refund, fields, config, source)
+          case _        => Left(NormalizerError.UnknownRecordType(raw))
+
+  /** A sale must carry its own id: with a content hash, two identical purchases would collapse into one and revenue would be lost. */
+  private def sale(
+      transactionType: TransactionType,
+      fields: Map[String, Json],
+      config: NormalizerConfig,
+      source: Source
+  ): Either[NormalizerError, SalesEvent] =
+    for
+      _        <- Either.cond(source == Source.Kafka, (), NormalizerError.SalesNotAccepted(source))
+      customer <- customerId(fields)
+      value    <- positiveInteger(fields, MinorAmountAliases, "amount_minor")
+      currency <- currency(fields, config)
+      at       <- occurredAt(fields)
+      recordId <- find(fields, TransactionIdAliases).map(text).filter(_.nonEmpty).toRight(NormalizerError.MissingField("source_record_id"))
+    yield SalesEvent(EventId.forSale(source.name, transactionType.name, recordId), at, customer, transactionType, value, currency, recordId, source)
+
+  private def currency(fields: Map[String, Json], config: NormalizerConfig): Either[NormalizerError, String] =
+    required(fields, CurrencyAliases, "currency").flatMap: json =>
+      val raw  = text(json)
+      val norm = raw.toUpperCase(Locale.ROOT)
+      Either.cond(config.allowedCurrencies.contains(norm), norm, NormalizerError.UnknownCurrency(raw))
+
   /** `defaultRecordId` is used when the record has no id of its own; without it, a hash of the content is used. */
-  private def fromFields(
+  private def usage(
       fields: Map[String, Json],
       config: NormalizerConfig,
       source: Source,
@@ -65,7 +109,7 @@ object Normalizer:
     for
       customer <- customerId(fields)
       feature  <- featureKey(fields, config)
-      amount   <- amount(fields)
+      amount   <- positiveInteger(fields, AmountAliases, "amount")
       at       <- occurredAt(fields)
     yield
       val recordId = recordIdOf(fields).orElse(defaultRecordId).getOrElse(EventId.contentHash(customer, feature, amount, at))
@@ -98,8 +142,8 @@ object Normalizer:
       val norm = raw.toUpperCase.replaceAll("[\\s-]+", "_")
       Either.cond(config.allowedFeatureKeys.contains(norm), norm, NormalizerError.UnknownFeature(raw))
 
-  private def amount(fields: Map[String, Json]): Either[NormalizerError, Long] =
-    required(fields, AmountAliases, "amount").flatMap: json =>
+  private def positiveInteger(fields: Map[String, Json], aliases: List[String], name: String): Either[NormalizerError, Long] =
+    required(fields, aliases, name).flatMap: json =>
       val raw     = text(json)
       val decimal = json match
         case Json.JNum(n) => Some(n)

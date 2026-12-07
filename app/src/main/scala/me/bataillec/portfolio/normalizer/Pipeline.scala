@@ -26,7 +26,10 @@ object Pipeline:
 
   private def producerRecord(config: AppConfig, outcome: Outcome): ProducerRecord[String, String] = outcome match
     case Outcome.Valid(key, event, trace) =>
-      val rec = ProducerRecord(config.outputTopic, key, event.toJson.render)
+      val topic = event match
+        case _: UsageEvent => config.outputTopic
+        case _: SalesEvent => config.salesTopic
+      val rec   = ProducerRecord(topic, key, event.toJson.render)
       trace.foreach(t => rec.headers.add(RecordHeader("traceparent", t.getBytes(StandardCharsets.UTF_8))))
       rec
     case Outcome.Dead(key, letter)        => ProducerRecord(config.dlqTopic, key, letter.toJson.render)
