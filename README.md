@@ -2,7 +2,7 @@
 
 Real-time ingestion pipeline (ZIO Streams, Kafka, FastParse): parse, dedupe, DLQ, canonical events.
 
-Status: M5. Kafka raw (JSON), CSV files and HTTP ingest to `usage.recorded.v1`, sales from Kafka to `sales.transaction.v1`, with a dead-letter topic and deduplication. See `BRIEF.md` for the plan.
+Status: M6. Kafka raw (JSON), CSV files and HTTP ingest to `usage.recorded.v1`, sales from Kafka to `sales.transaction.v1`, with a dead-letter topic and deduplication. [Benchmark](https://github.com/bataillec/platform/blob/main/load-generator/results-normalizer.md) on one laptop: about 20,000 records/s once warm, 14,000/s just after a start. See `BRIEF.md` for the plan.
 
 ## Build
 
@@ -16,7 +16,7 @@ mise run it       # integration tests: Kafka and Postgres in Testcontainers (nee
 mise run fmt      # format all sources
 ```
 
-Layout: `domain` (pure logic), `app` (the service, packaged by sbt-native-packager), `benchmarks` (from M6).
+Layout: `domain` (pure logic), `app` (the service, packaged by sbt-native-packager), `benchmarks` (empty: M6 measured the packaged service, there are no JMH benchmarks).
 
 ## Image
 
