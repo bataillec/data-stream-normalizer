@@ -26,7 +26,7 @@ mise run stage && docker build -t data-stream-normalizer .
 
 CI (`.github/workflows/ci.yml`) runs the same steps and publishes `ghcr.io/bataillec/data-stream-normalizer` from `main` and `v*` tags.
 
-## Pipeline (M2)
+## Pipeline
 
 `usage.raw.v1` -> parse (FastParse) -> validate -> dedup -> `usage.recorded.v1` (key `customer_id`) or `normalizer.dlq.v1` (key = source id) -> commit offsets.
 Offsets are committed in batches only after the broker acknowledged the writes, so delivery is at-least-once: after a crash, records
@@ -127,6 +127,8 @@ bin/data-stream-normalizer replay export dead.jsonl [--code UNKNOWN_FEATURE]
 # edit dead.jsonl: fix each "payload", delete the lines you do not want to send
 bin/data-stream-normalizer replay send dead.jsonl [--dry-run]
 ```
+
+To run it in the compose stack, see [section 14 of the architecture doc](https://github.com/bataillec/platform/blob/main/docs/ARCHITECTURE.md#14-as-built-data-stream-normalizer-m1-to-m7).
 
 - `export` writes the dead letters present on the topic, one JSON object per line. A payload that is a JSON object is written as one, so it can be edited directly. It does not overwrite an existing file.
 - `send` runs every line through the normalizer first. A record that would be rejected again is **not sent**: it is logged with its line number, and the exit code is 1. The others are sent to `usage.raw.v1` with the original key and `traceparent`, so they take the normal path.
