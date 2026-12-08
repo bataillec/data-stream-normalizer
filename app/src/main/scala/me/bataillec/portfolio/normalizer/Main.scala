@@ -34,12 +34,18 @@ object Main extends ZIOAppDefault:
             else Nil
           ZIO.collectAllParDiscard(NormalizerStream.stream(config, dedup) :: csv ::: http)
 
+  private def service(args: Chunk[String], config: AppConfig): Task[Unit] =
+    for
+      _ <-
+        ZIO.logInfo(s"reading ${config.inputTopic}, writing ${config.outputTopic}, ${config.salesTopic} and ${config.dlqTopic} on ${config.bootstrapServers}")
+      // --check validates the configuration and exits (used as the image smoke test)
+      _ <- if args.contains("--check") then ZIO.logInfo("configuration ok") else sources(config).provideLayer(layers(config))
+    yield ()
+
+  /** `replay ...` runs the dead-letter CLI and exits; anything else runs the service. */
   val run: ZIO[ZIOAppArgs, Any, Unit] =
     for
       args   <- ZIOAppArgs.getArgs
       config <- AppConfig.load
-      _      <-
-        ZIO.logInfo(s"reading ${config.inputTopic}, writing ${config.outputTopic}, ${config.salesTopic} and ${config.dlqTopic} on ${config.bootstrapServers}")
-      // --check validates the configuration and exits (used as the image smoke test)
-      _      <- if args.contains("--check") then ZIO.logInfo("configuration ok") else sources(config).provideLayer(layers(config))
+      _      <- if args.headOption.contains("replay") then ReplayCli.run(args.drop(1).toList, config).flatMap(exit(_)) else service(args, config)
     yield ()
