@@ -1,13 +1,13 @@
 # data-stream-normalizer: project brief
 
 > Entry point for a new Claude session. Read this first, then `../platform/docs/ARCHITECTURE.md` (sections 3, 4.3, 7,
-> 9, 12).
+> 9, 12, 14).
 > Paths: this repo is `~/Projects/portfolio/data-stream-normalizer` (origin `git@github.com:bataillec/data-stream-normalizer.git`,
 > branch `main`). Unless a path starts with `./`, the paths below are relative to the
 > sibling repo `~/Projects/portfolio/platform`, which owns the contracts, compose stack and architecture doc.
-> Status (2026-12-07): **M0, M1, M2, M4 and M5 are built, M6 is measured** (Kafka, CSV and HTTP sources; dedup; DLQ; sales from Kafka).
-> M7 (replay CLI) is built. M3 lives in `platform`. The README describes what is built and is the reference for behaviour; this file keeps the original plan and
-> decisions. Section 7 shows which open questions the build settled.
+> Status (2026-12-08): **M0 to M7 are done** (Kafka, CSV and HTTP sources; dedup; DLQ and replay; sales from Kafka). M3 lives in `platform`.
+> The README describes what is built and is the reference for behaviour. This file keeps the original plan and decisions: sections 3 to 5
+> and 8 describe the state **before** the build. Section 7 shows which open questions the build settled.
 
 ## 1. Goal
 
@@ -121,15 +121,16 @@ Each one ends with something that runs and can be pushed.
 | M0 | Repo skeleton: sbt multi-project, mise, Scala 3, scalafmt, `-Werror`, GitHub Actions (build, test, image to GHCR), README stub | CI green on an empty pipeline test | done |
 | M1 | Kafka raw to `usage.recorded.v1` for one raw format (JSON), FastParse, typed validation, DLQ, manual offset commits | Testcontainers test: valid records arrive on the canonical topic and validate against the JSON Schema, invalid ones on the DLQ with the original payload | done |
 | M2 | Dedup (Bloom buckets plus Postgres `seen_events`), deterministic `event_id` | Test: the same input twice yields one output each; restart in the middle of a batch yields no new `event_id` | done |
-| M3 | Load generator feeds `usage.raw.v1` (new Gatling or plain producer scenario in `platform/load-generator`, with the skewed customer and a share of malformed records) | End to end in `docker compose --profile streaming` | not started (lives in `platform`) |
+| M3 | Load generator feeds `usage.raw.v1` (new Gatling or plain producer scenario in `platform/load-generator`, with the skewed customer and a share of malformed records) | End to end in `docker compose --profile streaming` | done, in `platform` (`load-generator/run-usage.sh`) |
 | M4 | Second format (CSV file source), then HTTP ingest with `503` backpressure | Each proven by a test | done (CSV, then HTTP) |
 | M5 | `sales.transaction.v1`: schema, parsing, routing | Schema in `platform/contracts/events/`, contract test | done (Kafka only) |
 | M6 | Benchmark and `results.md` in the style of `load-generator/results.md`: records/s, DLQ rate, heap under a 5x burst, with the caveats | Numbers published, including if the 20,000/s target is missed | done: [results](https://github.com/bataillec/platform/blob/main/load-generator/results-normalizer.md) in `platform`. Target missed just after a start, at the line once warm |
 | M7 | `replay` CLI for the DLQ | A DLQ record fixed by hand goes through again | done |
 
-Next: no milestone left in this repo. The `platform` wiring (topics, `streaming` profile, Postgres database, fixtures, submodule) is separate work in that repo.
+No milestone is left. The `platform` wiring (topics, `streaming` profile, Postgres database, fixtures, submodule) is in place in that repo.
+Planned in section 4.3 of the architecture doc and not built: the log file source (`LOG`).
 
-## 7. Open questions (as built: 1, 2, 3, 5 and 7 were settled with the proposals below, 6 on 2026-12-07; 4 is still open)
+## 7. Open questions (all settled: 1 to 5 and 7 with the proposals below, 6 on 2026-12-07, 8 as noted)
 
 1. **Raw message format.** `usage.raw.v1` has no schema. What does a "messy" record look like: JSON with variant field
    names and units, loose timestamps, string amounts? Proposal: define 2 or 3 deliberately inconsistent variants
@@ -153,7 +154,7 @@ Next: no milestone left in this repo. The `platform` wiring (topics, `streaming`
 7. **Exact `feature_key` validation.** A fixed allow-list (`API_CALLS_MONTHLY`, `STORAGE_GB`) in config, or accept
    any string up to 100 chars like the schema? Proposal: allow-list in config, unknown key goes to the DLQ.
 8. ~~Repo creation.~~ **Settled:** the repo exists locally with its GitHub remote and a README. Not an open question
-   any more. Still to check: is the GitHub repo public, like `customer-api-vertx`?
+   any more. The GitHub repo is private (checked 2026-12-08), unlike `customer-api-vertx`.
 
 ## 8. Housekeeping in `platform` (the repo already exists, so this can start with M0)
 
