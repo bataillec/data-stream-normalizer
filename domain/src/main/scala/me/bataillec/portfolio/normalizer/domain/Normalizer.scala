@@ -52,14 +52,20 @@ object Normalizer:
       case Right(event) => Outcome.Valid(event.customerId.toString, event, raw.traceparent)
       case Left(error)  => Outcome.Dead(raw.sourceId, DeadLetter(raw, error, now))
 
-  def normalize(payload: String, config: NormalizerConfig, source: Source = Source.Kafka): Either[NormalizerError, CanonicalEvent] =
+  /** `defaultRecordId` identifies a usage record that has no id of its own; without it, a hash of the content does. */
+  def normalize(
+      payload: String,
+      config: NormalizerConfig,
+      source: Source = Source.Kafka,
+      defaultRecordId: Option[String] = None
+  ): Either[NormalizerError, CanonicalEvent] =
     for
       _      <- Either.cond(payload.length <= config.maxPayloadChars, (), NormalizerError.PayloadTooLarge(payload.length, config.maxPayloadChars))
       json   <- Json.parse(payload).left.map(NormalizerError.NotJson(_))
       fields <- json match
                   case Json.JObj(fs) => Right(index(fs))
                   case _             => Left(NormalizerError.NotAnObject)
-      event  <- route(fields, config, source, None)
+      event  <- route(fields, config, source, defaultRecordId)
     yield event
 
   private def route(

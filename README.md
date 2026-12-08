@@ -2,7 +2,7 @@
 
 Real-time ingestion pipeline (ZIO Streams, Kafka, FastParse): parse, dedupe, DLQ, canonical events.
 
-Status: M6. Kafka raw (JSON), CSV files and HTTP ingest to `usage.recorded.v1`, sales from Kafka to `sales.transaction.v1`, with a dead-letter topic and deduplication. [Benchmark](https://github.com/bataillec/platform/blob/main/load-generator/results-normalizer.md) on one laptop: about 20,000 records/s once warm, 14,000/s just after a start. See `BRIEF.md` for the plan.
+Status: M7. Kafka raw (JSON), CSV files and HTTP ingest to `usage.recorded.v1`, sales from Kafka to `sales.transaction.v1`, with a dead-letter topic, a replay command and deduplication. [Benchmark](https://github.com/bataillec/platform/blob/main/load-generator/results-normalizer.md) on one laptop: about 20,000 records/s once warm, 14,000/s just after a start. See `BRIEF.md` for the plan.
 
 ## Build
 
@@ -117,6 +117,22 @@ JSON with `error_code`, `reason` (no stack trace), `source_topic`, `source_parti
 and `source_key` / `traceparent` when present. Codes: `NOT_JSON`, `NOT_AN_OBJECT`, `PAYLOAD_TOO_LARGE`, `MISSING_FIELD`, `INVALID_CUSTOMER_ID`,
 `UNKNOWN_FEATURE`, `INVALID_AMOUNT`, `INVALID_TIMESTAMP`, `INVALID_CSV`,
 `UNKNOWN_RECORD_TYPE`, `UNKNOWN_CURRENCY`, `SALES_NOT_ACCEPTED`.
+
+### Replaying dead letters
+
+The service binary also has a `replay` command. It needs Kafka only (same settings and environment variables), and runs while the service does.
+
+```
+bin/data-stream-normalizer replay export dead.jsonl [--code UNKNOWN_FEATURE]
+# edit dead.jsonl: fix each "payload", delete the lines you do not want to send
+bin/data-stream-normalizer replay send dead.jsonl [--dry-run]
+```
+
+- `export` writes the dead letters present on the topic, one JSON object per line. A payload that is a JSON object is written as one, so it can be edited directly. It does not overwrite an existing file.
+- `send` runs every line through the normalizer first. A record that would be rejected again is **not sent**: it is logged with its line number, and the exit code is 1. The others are sent to `usage.raw.v1` with the original key and `traceparent`, so they take the normal path.
+- **A replayed record is a Kafka record.** Its event has `source` = `KAFKA`, also when it first arrived over CSV or HTTP. A CSV line has to be rewritten as a JSON object; without an id of its own it keeps `<file>:<line>` as `source_record_id`. A sale refused with `SALES_NOT_ACCEPTED` is accepted on replay.
+- Sending the same file twice gives the same `event_id`s, which the dedup drops (subject to the limits under [Deduplication](#deduplication)).
+- Nothing is removed from the dead-letter topic: the next `export` lists replayed records again, until the topic retention drops them.
 
 ### Testing
 

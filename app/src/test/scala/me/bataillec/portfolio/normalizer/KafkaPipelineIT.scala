@@ -14,6 +14,7 @@ import org.testcontainers.kafka.KafkaContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
 import zio.*
 
+import java.nio.file.Files
 import java.time.Duration as JDuration
 import java.util.{Properties, UUID}
 import scala.jdk.CollectionConverters.*
@@ -233,3 +234,47 @@ class KafkaPipelineIT extends AnyFunSuite with BeforeAndAfterAll:
     finally
       stop(fiber)
       admin.close()
+
+  test("a dead letter fixed by hand goes through again", IntegrationTest):
+    val in    = "usage.raw.v4"
+    val out   = "usage.recorded.v4"
+    val dlq   = "normalizer.dlq.v4"
+    val admin = Admin.create(props())
+    admin.createTopics(List(in, out, dlq).map(NewTopic(_, 3, 1.toShort)).asJava).all.get()
+
+    val broken   = s"""{"customer_id":"$cust1","feature_key":"CPU_HOURS","amount":3,"ts":0,"id":"d-1"}"""
+    val producer =
+      KafkaProducer[String, String](props("key.serializer" -> classOf[StringSerializer].getName, "value.serializer" -> classOf[StringSerializer].getName))
+    List(broken, "not json").foreach(p => producer.send(ProducerRecord(in, "src", p)).get())
+    producer.close()
+
+    val config                       = appConfig("it-replay", in, out, dlq)
+    val folder                       = Files.createTempDirectory("replay")
+    val file                         = folder.resolve("dead.jsonl")
+    def cli(args: String*): ExitCode =
+      Unsafe.unsafe(implicit u => Runtime.default.unsafe.run(ReplayCli.run(args.toList, config)).getOrThrowFiberFailure())
+    val fiber                        = start(config)
+    try
+      assert(readAll(dlq, 2).size == 2)
+
+      assert(cli("export", file.toString, "--code", "UNKNOWN_FEATURE") == ExitCode.success)
+      val exported = Files.readString(file)
+      assert(exported.linesIterator.size == 1 && exported.contains("CPU_HOURS"), exported)
+
+      // unfixed, it is refused and nothing is sent
+      assert(cli("send", file.toString) == ExitCode.failure)
+
+      Files.writeString(file, exported.replace(""""feature_key":"CPU_HOURS"""", """"feature_key":"STORAGE_GB""""))
+      assert(cli("send", file.toString) == ExitCode.success)
+      val events = readAll(out, 1)
+      assert(events.size == 1 && events.head._2.contains(""""source_record_id":"d-1""""), events)
+
+      // sending the same file again is dropped by the dedup, and the fixed record produced no new dead letter
+      assert(cli("send", file.toString) == ExitCode.success)
+      assert(readAll(out, 1, settle = JDuration.ofSeconds(3)).size == 1)
+      assert(readAll(dlq, 2, settle = JDuration.ofSeconds(1)).size == 2)
+    finally
+      stop(fiber)
+      admin.close()
+      Files.deleteIfExists(file)
+      Files.delete(folder)
